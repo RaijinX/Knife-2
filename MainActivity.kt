@@ -1,0 +1,162 @@
+package com.example.knifebot
+
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings as AndroidSettings
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+    private lateinit var statusBox: LinearLayout
+    private lateinit var startBtn: Button
+
+    private fun dp(v: Int) = UiKit.dp(this, v)
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.statusBarColor = UiKit.BG
+        window.navigationBarColor = UiKit.BG
+
+        // first time only: show the tutorial
+        val sp = getSharedPreferences("app", MODE_PRIVATE)
+        if (!sp.getBoolean("seen_tutorial", false)) {
+            sp.edit().putBoolean("seen_tutorial", true).apply()
+            startActivity(Intent(this, TutorialActivity::class.java))
+        }
+
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(20), dp(48), dp(20), dp(24))
+
+        col.addView(UiKit.txt(this, "Knife Bot", 34f, UiKit.TEXT, true))
+        val sub = UiKit.txt(this, "Auto player for knife throwing games", 15f, UiKit.MUTED)
+        sub.setPadding(0, 0, 0, dp(20))
+        col.addView(sub)
+
+        val setup = UiKit.card(this)
+        setup.addView(UiKit.txt(this, "Setup", 18f, UiKit.TEXT, true))
+        statusBox = LinearLayout(this)
+        statusBox.orientation = LinearLayout.VERTICAL
+        setup.addView(statusBox)
+        col.addView(setup)
+
+        startBtn = UiKit.button(this, "Start bot", UiKit.GREEN) { onStartStop() }
+        col.addView(startBtn)
+
+        col.addView(navItem("\u2699", "Settings", "Speed, gaps, popups and overlay size") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        col.addView(navItem("\uD83D\uDCD6", "Tutorial", "How to use the app, step by step") {
+            startActivity(Intent(this, TutorialActivity::class.java))
+        })
+
+        val ver = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) {
+            ""
+        }
+        val foot = UiKit.txt(this, "Version $ver", 12f, UiKit.MUTED)
+        foot.gravity = Gravity.CENTER
+        foot.setPadding(0, dp(8), 0, 0)
+        col.addView(foot, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val scroll = ScrollView(this)
+        scroll.setBackgroundColor(UiKit.BG)
+        scroll.addView(col)
+        setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    // Redraws the checklist and the Start button. Runs every time you come back to the app.
+    private fun refresh() {
+        statusBox.removeAllViews()
+        val overlayOk = AndroidSettings.canDrawOverlays(this)
+        val accessOk = TapService.instance != null
+        statusBox.addView(statusRow("Draw over other apps", overlayOk, "Allow") {
+            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        })
+        statusBox.addView(statusRow("Accessibility (lets the bot tap)", accessOk, "Turn on") {
+            startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        val note = UiKit.txt(this, "Screen capture is asked each time you press Start bot.", 13f, UiKit.MUTED)
+        note.setPadding(0, dp(6), 0, 0)
+        statusBox.addView(note)
+
+        val running = OverlayService.instance != null
+        val ready = overlayOk && accessOk
+        startBtn.text = if (running) "Stop bot" else "Start bot"
+        startBtn.background = UiKit.rounded(
+            if (running) UiKit.RED else if (ready) UiKit.GREEN else UiKit.GREY, 14, this)
+    }
+
+    private fun statusRow(label: String, ok: Boolean, action: String, onClick: () -> Unit): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, dp(8), 0, dp(8))
+        val dot = UiKit.txt(this, "\u25CF", 18f, if (ok) UiKit.GREEN else UiKit.RED)
+        dot.setPadding(0, 0, dp(10), 0)
+        row.addView(dot)
+        row.addView(UiKit.txt(this, label, 15f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (ok) {
+            row.addView(UiKit.txt(this, "On", 14f, UiKit.GREEN, true))
+        } else {
+            row.addView(UiKit.pill(this, action, UiKit.BLUE) { onClick() })
+        }
+        return row
+    }
+
+    private fun navItem(icon: String, title: String, sub: String, onClick: () -> Unit): LinearLayout {
+        val card = UiKit.card(this)
+        card.orientation = LinearLayout.HORIZONTAL
+        card.gravity = Gravity.CENTER_VERTICAL
+        card.isClickable = true
+        card.setOnClickListener { onClick() }
+        val ic = UiKit.txt(this, icon, 28f)
+        ic.setPadding(0, 0, dp(16), 0)
+        card.addView(ic)
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        texts.addView(UiKit.txt(this, title, 18f, UiKit.TEXT, true))
+        texts.addView(UiKit.txt(this, sub, 13f, UiKit.MUTED))
+        card.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(UiKit.txt(this, "\u203A", 30f, UiKit.MUTED))
+        return card
+    }
+
+    private fun onStartStop() {
+        if (OverlayService.instance != null) {
+            stopService(Intent(this, OverlayService::class.java))
+            startBtn.postDelayed({ refresh() }, 400)
+            return
+        }
+        if (!AndroidSettings.canDrawOverlays(this) || TapService.instance == null) {
+            Toast.makeText(this, "Finish the setup steps above first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        startActivityForResult(mpm.createScreenCaptureIntent(), 1)
+    }
+
+    override fun onActivityResult(req: Int, code: Int, data: Intent?) {
+        super.onActivityResult(req, code, data)
+        if (req == 1 && code == RESULT_OK && data != null) {
+            startForegroundService(Intent(this, OverlayService::class.java)
+                .putExtra("code", code).putExtra("data", data))
+            Toast.makeText(this, "Overlay started. Open your game.", Toast.LENGTH_LONG).show()
+            startBtn.postDelayed({ refresh() }, 600)
+        }
+    }
+}
