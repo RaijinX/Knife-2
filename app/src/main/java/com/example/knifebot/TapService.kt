@@ -2,18 +2,86 @@ package com.example.knifebot
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 
 class TapService : AccessibilityService() {
     companion object { var instance: TapService? = null }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastReturn = 0L
+    @Volatile private var currentPkg: String? = null
+
     override fun onServiceConnected() { instance = this }
-    override fun onUnbind(i: android.content.Intent?): Boolean { instance = null; return super.onUnbind(i) }
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+
+    override fun onUnbind(i: Intent?): Boolean {
+        instance = null
+        handler.removeCallbacksAndMessages(null)
+        return super.onUnbind(i)
+    }
+
     override fun onInterrupt() {}
+
+    // Runs whenever a different window comes to the front. This is how the app lock works.
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e == null || e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = e.packageName?.toString() ?: return
+        if (isSystemWindow(pkg)) return
+        currentPkg = pkg
+        val locked = AppLock.lockedPkg ?: return
+        if (OverlayService.instance == null) return   // the lock only works while the bot is running
+        if (pkg == locked || isLauncher(pkg)) return  // Home always works, so you can never get stuck
+        returnToLockedApp(locked)
+    }
+
+    // This app, the notification shade, permission dialogs and the keyboard never count as a switch.
+    private fun isSystemWindow(pkg: String): Boolean {
+        if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return true
+        if (pkg.contains("permissioncontroller")) return true
+        return keyboardPackages().contains(pkg)
+    }
+
+    private fun keyboardPackages(): Set<String> {
+        val imm = getSystemService(InputMethodManager::class.java) ?: return emptySet()
+        return imm.enabledInputMethodList.map { it.packageName }.toSet()
+    }
+
+    private fun isLauncher(pkg: String): Boolean {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val found = packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
+        return found?.activityInfo?.packageName == pkg
+    }
+
+    // The app on screen right now, if it can be locked to. Null on the home screen, in this app and on system screens.
+    fun lockablePackage(): String? {
+        val live = rootInActiveWindow?.packageName?.toString()
+        val p = if (live != null && !isSystemWindow(live)) live else currentPkg
+        if (p == null || isSystemWindow(p) || isLauncher(p)) return null
+        return p
+    }
+
+    private fun returnToLockedApp(locked: String) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastReturn < 1200) return
+        lastReturn = now
+        handler.postDelayed({
+            if (AppLock.lockedPkg != locked) return@postDelayed
+            val launch = packageManager.getLaunchIntentForPackage(locked) ?: return@postDelayed
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            try {
+                startActivity(launch)
+            } catch (ex: Exception) {
+            }
+        }, 250)
+    }
 
     fun tap(x: Float, y: Float) {
         val p = Path().apply { moveTo(x, y) }

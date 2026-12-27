@@ -50,6 +50,7 @@ class OverlayService : Service() {
     private lateinit var moveBtn: Button
     private lateinit var goBtn: Button
     private lateinit var menuBtn: Button
+    private lateinit var lockBtn: Button
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var started = false
@@ -180,7 +181,7 @@ class OverlayService : Service() {
     // Button size, menu size and opacity, straight from Settings.
     private fun sizeViews() {
         val b = dp(Settings.btnDp)
-        for (v in listOf(moveBtn, goBtn, menuBtn)) {
+        for (v in listOf(moveBtn, goBtn, menuBtn, lockBtn)) {
             val lp = LinearLayout.LayoutParams(b, b)
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             v.layoutParams = lp
@@ -188,6 +189,13 @@ class OverlayService : Service() {
         }
         scroll.layoutParams = LinearLayout.LayoutParams(dp(Settings.panelWDp), dp(Settings.panelHDp))
         root.alpha = Settings.alphaPct / 100f
+    }
+
+    // Shows LOCK or LOCKED on the overlay button. The home screen calls this too.
+    fun refreshLock() {
+        if (!::lockBtn.isInitialized) return
+        lockBtn.text = if (AppLock.isOn) "LOCKED" else "LOCK"
+        lockBtn.background = UiKit.rounded(if (AppLock.isOn) 0xFFF39C12.toInt() else UiKit.GREY, 10, this)
     }
 
     // Called by the Settings page and the menu whenever a layout value changes.
@@ -271,11 +279,13 @@ class OverlayService : Service() {
         moveBtn = smallButton("MOVE", UiKit.BLUE)
         goBtn = smallButton("GO", UiKit.GREEN)
         menuBtn = smallButton("MENU", UiKit.PURPLE)
+        lockBtn = smallButton("LOCK", UiKit.GREY)
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.addView(moveBtn)
         row.addView(goBtn)
         row.addView(menuBtn)
+        row.addView(lockBtn)
 
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
@@ -306,6 +316,24 @@ class OverlayService : Service() {
             scroll.visibility = if (open) View.VISIBLE else View.GONE
             ring.visibility = if (open) View.VISIBLE else View.GONE
         }
+
+        // LOCK: stay on the app that is open now. Tap again to unlock.
+        lockBtn.setOnClickListener {
+            if (AppLock.isOn) {
+                AppLock.unlock()
+                Toast.makeText(this, "App lock off", Toast.LENGTH_SHORT).show()
+            } else {
+                val pkg = TapService.instance?.lockablePackage()
+                if (pkg == null) {
+                    Toast.makeText(this, "Open your game first, then tap LOCK", Toast.LENGTH_LONG).show()
+                } else {
+                    AppLock.lockTo(pkg)
+                    Toast.makeText(this, "Locked to " + AppLock.labelOf(this, pkg), Toast.LENGTH_SHORT).show()
+                }
+            }
+            refreshLock()
+        }
+        refreshLock()
 
         rootLp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -347,6 +375,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         running = false
         instance = null
+        AppLock.unlock()
         handler.removeCallbacksAndMessages(null)
         recognizer.close()
         display?.release(); reader?.close(); projection?.stop()

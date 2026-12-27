@@ -1,6 +1,7 @@
 package com.example.knifebot
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -10,11 +11,14 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var statusBox: LinearLayout
     private lateinit var startBtn: Button
+    private lateinit var lockSub: TextView
+    private lateinit var lockState: TextView
 
     private fun dp(v: Int) = UiKit.dp(this, v)
 
@@ -48,6 +52,8 @@ class MainActivity : Activity() {
 
         startBtn = UiKit.button(this, "Start bot", UiKit.GREEN) { onStartStop() }
         col.addView(startBtn)
+
+        col.addView(lockCard())
 
         col.addView(navItem("\u2699", "Settings", "Speed, gaps, popups and overlay size") {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -98,6 +104,69 @@ class MainActivity : Activity() {
         startBtn.text = if (running) "Stop bot" else "Start bot"
         startBtn.background = UiKit.rounded(
             if (running) UiKit.RED else if (ready) UiKit.GREEN else UiKit.GREY, 14, this)
+        refreshLock()
+    }
+
+    // The App lock card: stays on one app, so ads cannot throw you into another one.
+    private fun lockCard(): LinearLayout {
+        val card = UiKit.card(this)
+        card.orientation = LinearLayout.HORIZONTAL
+        card.gravity = Gravity.CENTER_VERTICAL
+        card.isClickable = true
+        card.setOnClickListener { onLockTap() }
+        val ic = UiKit.txt(this, "\uD83D\uDD12", 28f)
+        ic.setPadding(0, 0, dp(16), 0)
+        card.addView(ic)
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        texts.addView(UiKit.txt(this, "App lock", 18f, UiKit.TEXT, true))
+        lockSub = UiKit.txt(this, "", 13f, UiKit.MUTED)
+        texts.addView(lockSub)
+        card.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        lockState = UiKit.txt(this, "Off", 16f, UiKit.MUTED, true)
+        card.addView(lockState)
+        return card
+    }
+
+    private fun refreshLock() {
+        val pkg = AppLock.lockedPkg
+        if (pkg == null) {
+            lockSub.text = "Tap to pick an app to stay on while the bot runs"
+            lockState.text = "Off"
+            lockState.setTextColor(UiKit.MUTED)
+        } else {
+            lockSub.text = "Locked to " + AppLock.labelOf(this, pkg) + ". Tap to unlock."
+            lockState.text = "On"
+            lockState.setTextColor(UiKit.GREEN)
+        }
+    }
+
+    private fun onLockTap() {
+        if (AppLock.isOn) {
+            AppLock.unlock()
+            refreshLock()
+            OverlayService.instance?.refreshLock()
+            return
+        }
+        if (TapService.instance == null) {
+            Toast.makeText(this, "Turn on accessibility first (Setup above).", Toast.LENGTH_LONG).show()
+            return
+        }
+        val apps = AppLock.installedApps(this)
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "No apps found.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Lock to which app?")
+            .setItems(apps.map { it.second }.toTypedArray()) { _, which ->
+                AppLock.lockTo(apps[which].first)
+                refreshLock()
+                OverlayService.instance?.refreshLock()
+                Toast.makeText(this, "Locked to " + apps[which].second, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun statusRow(label: String, ok: Boolean, action: String, onClick: () -> Unit): LinearLayout {
