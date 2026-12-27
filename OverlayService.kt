@@ -1,0 +1,357 @@
+package com.example.knifebot
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.*
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.view.*
+import android.widget.*
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+
+class RingView(c: Context) : View(c) {
+    private val p = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4f }
+    override fun onDraw(cv: Canvas) {
+        val s = Settings
+        val cx = s.centerX.toFloat(); val cy = s.centerY.toFloat(); val r = s.radius.toFloat()
+        p.color = 0xFFFF0000.toInt()
+        cv.drawCircle(cx, cy, r, p)
+        p.color = 0xFF00FF00.toInt(); p.strokeWidth = 12f
+        cv.drawArc(RectF(cx - r, cy - r, cx + r, cy + r),
+            90f + s.lookaheadDeg - s.gapDeg, s.gapDeg * 2f, false, p)
+        p.strokeWidth = 4f
+    }
+}
+
+class OverlayService : Service() {
+    companion object {
+        var instance: OverlayService? = null
+    }
+
+    private lateinit var wm: WindowManager
+    private lateinit var root: LinearLayout
+    private lateinit var rootLp: WindowManager.LayoutParams
+    private lateinit var scroll: ScrollView
+    private lateinit var panel: LinearLayout
+    private lateinit var ring: RingView
+    private lateinit var statusLabel: TextView
+    private lateinit var moveBtn: Button
+    private lateinit var goBtn: Button
+    private lateinit var menuBtn: Button
+    private val handler = Handler(Looper.getMainLooper())
+    private var running = false
+    private var started = false
+    private var lastTap = 0L
+    private var lastPopup = 0L
+    private var ocrBusy = false
+    private var projection: MediaProjection? = null
+    private var reader: ImageReader? = null
+    private var display: VirtualDisplay? = null
+    private val scale = 0.5f   // capture at half size, it is faster
+    private val detector = KnifeDetector(scale)
+    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+    private fun dp(v: Int) = UiKit.dp(this, v)
+
+    private val loop = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val now = SystemClock.uptimeMillis()
+            val img = reader?.acquireLatestImage()
+            if (img != null) {
+                if ((Settings.popupOn || Settings.tuneOn) && now - lastPopup > Settings.popupEveryMs) {
+                    lastPopup = now
+                    scanPopup(img)
+                }
+                if (now > Tuner.pauseUntil && now - lastTap > Settings.cooldownMs && detector.gapIsClear(img)) {
+                    TapService.instance?.tap(Settings.tapX, Settings.tapY)
+                    Tuner.onTap()
+                    lastTap = now
+                }
+                img.close()
+            }
+            handler.postDelayed(this, Settings.frameMs.toLong())
+        }
+    }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        if (started || i == null) return START_NOT_STICKY
+        started = true
+        instance = this
+
+        val ch = NotificationChannel("kb", "Knife Bot", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        val note = Notification.Builder(this, "kb").setContentTitle("Knife Bot running")
+            .setSmallIcon(android.R.drawable.ic_media_play).build()
+        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+
+        Settings.load(this)
+        Tuner.load(this)
+
+        @Suppress("DEPRECATION")
+        val data = i.getParcelableExtra<Intent>("data")
+        if (data == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        projection = mpm.getMediaProjection(i.getIntExtra("code", 0), data)
+        projection!!.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { stopSelf() }
+        }, handler)
+        val dm = resources.displayMetrics
+        val w = (dm.widthPixels * scale).toInt()
+        val h = (dm.heightPixels * scale).toInt()
+        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        display = projection!!.createVirtualDisplay("kb", w, h, dm.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, handler)
+
+        buildOverlay()
+        return START_NOT_STICKY
+    }
+
+    private fun toBitmap(img: Image): Bitmap {
+        val p = img.planes[0]
+        val full = Bitmap.createBitmap(p.rowStride / p.pixelStride, img.height, Bitmap.Config.ARGB_8888)
+        full.copyPixelsFromBuffer(p.buffer)
+        return Bitmap.createBitmap(full, 0, 0, img.width, img.height)
+    }
+
+    // Reads the screen text: closes popups, spots the game over screen, taps Retry.
+    private fun scanPopup(img: Image) {
+        if (Settings.popupOn && TapService.instance?.closePopupByNodes() == true) return
+        if (ocrBusy) return
+        ocrBusy = true
+        val bmp = toBitmap(img)
+        val screenH = resources.displayMetrics.heightPixels
+        recognizer.process(InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener { res ->
+                val now = SystemClock.uptimeMillis()
+                if (Settings.tuneOn && Tuner.isGameOver(res.text)) Tuner.onLoss(now, this@OverlayService)
+                var tapped = false
+                for (block in res.textBlocks) for (line in block.lines) {
+                    val box = line.boundingBox ?: continue
+                    val cx = box.centerX() / scale
+                    val cy = box.centerY() / scale
+                    // a lone X only counts near the top of the screen
+                    val lone = PopupCloser.isXGlyph(line.text) && cy < screenH * 0.3f
+                    val close = Settings.popupOn && (PopupCloser.isCloseText(line.text) || lone)
+                    val again = Settings.tuneOn && Settings.autoRestart && Tuner.isRestart(line.text)
+                    if (!tapped && (close || again)) {
+                        TapService.instance?.tap(cx, cy)
+                        tapped = true
+                    }
+                }
+                statusLabel.text = Tuner.status
+                ocrBusy = false
+            }
+            .addOnFailureListener { ocrBusy = false }
+    }
+
+    private fun smallButton(label: String, color: Int): Button {
+        val bt = Button(this)
+        bt.text = label
+        bt.isAllCaps = false
+        bt.setTextColor(Color.WHITE)
+        bt.background = UiKit.rounded(color, 10, this)
+        bt.stateListAnimator = null
+        bt.minWidth = 0
+        bt.minHeight = 0
+        bt.minimumWidth = 0
+        bt.minimumHeight = 0
+        bt.setPadding(0, 0, 0, 0)
+        return bt
+    }
+
+    // Button size, menu size and opacity, straight from Settings.
+    private fun sizeViews() {
+        val b = dp(Settings.btnDp)
+        for (v in listOf(moveBtn, goBtn, menuBtn)) {
+            val lp = LinearLayout.LayoutParams(b, b)
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2))
+            v.layoutParams = lp
+            v.textSize = (Settings.btnDp / 5f).coerceIn(8f, 22f)
+        }
+        scroll.layoutParams = LinearLayout.LayoutParams(dp(Settings.panelWDp), dp(Settings.panelHDp))
+        root.alpha = Settings.alphaPct / 100f
+    }
+
+    // Called by the Settings page and the menu whenever a layout value changes.
+    fun applyLayout() {
+        if (!::root.isInitialized) return
+        sizeViews()
+        rootLp.x = Settings.overlayX
+        rootLp.y = Settings.overlayY
+        try {
+            wm.updateViewLayout(root, rootLp)
+        } catch (e: Exception) {
+        }
+        ring.invalidate()
+    }
+
+    // The menu is rebuilt every time it opens, so the sliders show the current values.
+    private fun buildPanel() {
+        panel.removeAllViews()
+        val s = Settings
+        val dm = resources.displayMetrics
+
+        fun sl(name: String, min: Int, max: Int, v: Int, suffix: String, set: (Int) -> Unit) {
+            UiKit.slider(this, panel, name, min, max, v, suffix,
+                { set(it); applyLayout() },
+                { Settings.save(this) })
+        }
+
+        fun sw(label: String, on: Boolean, set: (Boolean) -> Unit) {
+            UiKit.switchRow(this, panel, label, on) { set(it); Settings.save(this) }
+        }
+
+        panel.addView(UiKit.txt(this, "Area the bot watches", 16f, UiKit.TEXT, true))
+        sl("Ring X", 0, dm.widthPixels, s.centerX, "") { s.centerX = it }
+        sl("Ring Y", 0, dm.heightPixels, s.centerY, "") { s.centerY = it }
+        sl("Ring size", 50, 1200, s.radius, "") { s.radius = it }
+        sl("Tap X", 0, dm.widthPixels, s.tapX.toInt(), "") { s.tapX = it.toFloat() }
+        sl("Tap Y", 0, dm.heightPixels, s.tapY.toInt(), "") { s.tapY = it.toFloat() }
+        sl("Knife brightness", 0, 255, s.brightness, "") { s.brightness = it }
+        sw("Knives are dark", s.knifeIsDark) { s.knifeIsDark = it }
+
+        panel.addView(UiKit.txt(this, "Throwing", 16f, UiKit.TEXT, true))
+        sl("Safety gap", 3, 60, s.gapDeg, " deg") { s.gapDeg = it }
+        sl("Lookahead", -45, 45, s.lookaheadDeg, " deg") { s.lookaheadDeg = it }
+        sl("Cooldown", 100, 2100, s.cooldownMs, " ms") { s.cooldownMs = it }
+        sw("Close popups", s.popupOn) { s.popupOn = it }
+        sw("Auto-tune", s.tuneOn) { s.tuneOn = it }
+        sw("Auto restart after game over", s.autoRestart) { s.autoRestart = it }
+
+        panel.addView(UiKit.txt(this, "Overlay size and place", 16f, UiKit.TEXT, true))
+        sl("Button size", 36, 120, s.btnDp, " dp") { s.btnDp = it }
+        sl("Menu width", 200, 420, s.panelWDp, " dp") { s.panelWDp = it }
+        sl("Menu height", 150, 600, s.panelHDp, " dp") { s.panelHDp = it }
+        sl("Opacity", 30, 100, s.alphaPct, " %") { s.alphaPct = it }
+
+        statusLabel.setPadding(0, dp(10), 0, dp(6))
+        panel.addView(statusLabel)
+        panel.addView(UiKit.pill(this, "Reset tuning", UiKit.RED) {
+            Tuner.reset(this)
+            statusLabel.text = Tuner.status
+        })
+        panel.addView(UiKit.pill(this, "All settings...", UiKit.BLUE) {
+            startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+    }
+
+    private fun buildOverlay() {
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        // the calibration ring, shown only while the menu is open
+        ring = RingView(this)
+        ring.visibility = View.GONE
+        wm.addView(ring, WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT))
+
+        statusLabel = UiKit.txt(this, Tuner.status, 13f, UiKit.GREEN)
+
+        moveBtn = smallButton("MOVE", UiKit.BLUE)
+        goBtn = smallButton("GO", UiKit.GREEN)
+        menuBtn = smallButton("MENU", UiKit.PURPLE)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.addView(moveBtn)
+        row.addView(goBtn)
+        row.addView(menuBtn)
+
+        panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.setPadding(dp(10), dp(10), dp(10), dp(10))
+        scroll = ScrollView(this)
+        scroll.visibility = View.GONE
+        scroll.background = UiKit.rounded(0xEE1B222B.toInt(), 12, this)
+        scroll.addView(panel)
+
+        root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = UiKit.rounded(0xDD10141B.toInt(), 14, this)
+        root.setPadding(dp(4), dp(4), dp(4), dp(4))
+        root.addView(row)
+        root.addView(scroll)
+        sizeViews()
+
+        goBtn.setOnClickListener {
+            running = !running
+            goBtn.text = if (running) "STOP" else "GO"
+            goBtn.background = UiKit.rounded(if (running) UiKit.RED else UiKit.GREEN, 10, this)
+            if (running) handler.post(loop)
+        }
+
+        menuBtn.setOnClickListener {
+            val open = scroll.visibility == View.GONE
+            if (open) buildPanel()
+            scroll.visibility = if (open) View.VISIBLE else View.GONE
+            ring.visibility = if (open) View.VISIBLE else View.GONE
+        }
+
+        rootLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
+        rootLp.gravity = Gravity.TOP or Gravity.START
+        rootLp.x = Settings.overlayX
+        rootLp.y = Settings.overlayY
+
+        // drag the whole overlay by the MOVE button
+        moveBtn.setOnTouchListener(object : View.OnTouchListener {
+            var sx = 0
+            var sy = 0
+            var tx = 0f
+            var ty = 0f
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        sx = rootLp.x; sy = rootLp.y; tx = e.rawX; ty = e.rawY
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        rootLp.x = sx + (e.rawX - tx).toInt()
+                        rootLp.y = sy + (e.rawY - ty).toInt()
+                        wm.updateViewLayout(root, rootLp)
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        Settings.overlayX = rootLp.x
+                        Settings.overlayY = rootLp.y
+                        Settings.save(this@OverlayService)
+                    }
+                }
+                return true
+            }
+        })
+
+        wm.addView(root, rootLp)
+    }
+
+    override fun onDestroy() {
+        running = false
+        instance = null
+        handler.removeCallbacksAndMessages(null)
+        recognizer.close()
+        display?.release(); reader?.close(); projection?.stop()
+        if (::root.isInitialized) wm.removeView(root)
+        if (::ring.isInitialized) wm.removeView(ring)
+        super.onDestroy()
+    }
+}
