@@ -71,7 +71,7 @@ class PaintActivity : Activity() {
         val how = section("How it works",
             "1. Press Start paint bot, then open your game and a picture.\n" +
                 "2. Open MENU on the overlay. Move the teal line to the top of the picture and the pink line just above the color circles.\n" +
-                "3. Press GO. The bot reads the numbers, taps a color, then taps every region with that number.\n" +
+                "3. Press GO. The bot works through 8 sections. In each it finds a number, finds that color in the color list, then taps every region with that number.\n" +
                 "4. When the picture is done, pick a new one yourself, or turn on automatic picking below. The bot carries on by itself.")
         how.addView(UiKit.txt(this, "Small numbers need a clear screen read. If it misses them, raise Capture size.", 13f, PaintUi.MUTED))
 
@@ -94,10 +94,13 @@ class PaintActivity : Activity() {
         sl(speed, "Time between taps", 20, 300, s.tapGapMs, " ms") { s.tapGapMs = it }
         sl(speed, "Regions per read", 1, 40, s.maxTaps, "") { s.maxTaps = it }
 
-        val zoom = section("Zoom and drag",
-            "When a color is not on screen, the bot zooms in, then drags the picture around to find it.")
-        sl(zoom, "Drag distance", 20, 70, s.panPct, " %") { s.panPct = it }
-        sl(zoom, "Drags before giving up on a color", 1, 20, s.panMax, "") { s.panMax = it }
+        val zoom = section("Sections and colors",
+            "The picture is split into 8 sections. The bot finds a number first, then looks for its color in the color list and scrolls the list if the color is not showing. It leaves a section only after checking it twice, zoomed in and at normal size.")
+        sw(zoom, "Zoom into each section", s.zoomSections) { s.zoomSections = it }
+        sl(zoom, "Zoom steps", 1, 2, s.zoomSteps, "") { s.zoomSteps = it }
+        sl(zoom, "Clear checks before leaving a section", 1, 4, s.checkMax, "") { s.checkMax = it }
+        sl(zoom, "Color list scroll distance", 20, 80, s.palScrollPct, " %") { s.palScrollPct = it }
+        sl(zoom, "Scrolls before giving up on a color", 1, 20, s.palMax, "") { s.palMax = it }
 
         val after = section("After a picture",
             "With the switch off, you pick the next picture yourself and the bot carries on when it sees colors again. With it on, the bot taps the spot you set with the pink circle (MENU on the overlay).")

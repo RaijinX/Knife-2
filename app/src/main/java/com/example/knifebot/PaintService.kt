@@ -79,10 +79,20 @@ class PaintService : Service() {
     private val nextList = WordList { PaintSettings.nextWords }
 
     // what the bot is doing
-    private var current = -1
-    private var miss = 0
+    private var sec = 0                 // the section being painted, 0 to 7. 8 means the final check of the whole picture.
+    private var pass = 0                // 0 = zoomed in on the section, 1 = at normal size
+    private var secReady = false
+    private var checks = 0              // clear reads in a row
+    private var fixing = false          // went back to a section after the final check found a number
+    private var finalLoops = 0
     private var zoomLevel = 0
-    private var panIndex = 0
+    private var zoomCx = 0f
+    private var zoomCy = 0f
+    private var curNum = -1             // the number being painted
+    private var palSteps = 0            // scrolls of the color list for this number
+    private var palDir = 1              // 1 = reveal higher numbers, -1 = lower
+    private var palFlip = 0
+    private var palSig = ""
     private var noPaint = 0
     private var sinceTaps = 0
     private var runTaps = 0
@@ -94,7 +104,7 @@ class PaintService : Service() {
     private var xSeenAt = 0L
     private var xSeenX = -1000f
     private var xSeenY = -1000f
-    private val exhausted = HashSet<Int>()
+    private val bad = HashSet<Int>()    // numbers skipped in this section because their color could not be found
     private val tried = HashMap<Int, Int>()
 
     private fun dp(v: Int) = UiKit.dp(this, v)
@@ -149,8 +159,8 @@ class PaintService : Service() {
 
     private fun setStatus(msg: String) {
         if (!::statusLabel.isInitialized) return
-        val color = if (current >= 0) "Color $current | " else ""
-        statusLabel.text = color + "painted $runTaps | pictures ${PaintSettings.pictures}\n$msg"
+        val where = if (sec >= 8) "Final check | " else "Section ${sec + 1} of 8 | "
+        statusLabel.text = where + "painted $runTaps | pictures ${PaintSettings.pictures}\n$msg"
     }
 
     // ---- the loop -------------------------------------------------------------------------------
@@ -215,11 +225,18 @@ class PaintService : Service() {
     private fun key(t: Tok) = (t.x / 24f).toInt() * 10000 + (t.y / 24f).toInt()
 
     private fun newPicture() {
-        current = -1
-        miss = 0
+        sec = 0
+        pass = if (PaintSettings.zoomSections && PaintSettings.zoomSteps > 0) 0 else 1
+        secReady = false
+        checks = 0
+        fixing = false
+        finalLoops = 0
         zoomLevel = 0
-        panIndex = 0
-        exhausted.clear()
+        curNum = -1
+        palSteps = 0
+        palFlip = 0
+        palSig = ""
+        bad.clear()
         tried.clear()
     }
 
@@ -229,34 +246,41 @@ class PaintService : Service() {
         return RectF(0f, h * PaintSettings.canvasPct / 100f, dm.widthPixels.toFloat(), h * PaintSettings.palettePct / 100f)
     }
 
-    private fun zoomIn(svc: TapService) {
+    // 8 sections, 4 across and 2 down, taken in a snake so the view never jumps far.
+    private fun secRect(i: Int): RectF {
         val r = canvasRect()
-        svc.pinch(r.centerX(), r.centerY(), r.width() * 0.25f, r.width() * 0.7f, 350)
+        val row = i / 4
+        val k = i % 4
+        val col = if (row % 2 == 0) k else 3 - k
+        val w = r.width() / 4f
+        val h = r.height() / 2f
+        return RectF(r.left + col * w, r.top + row * h, r.left + (col + 1) * w, r.top + (row + 1) * h)
+    }
+
+    private fun sectionOf(x: Float, y: Float): Int {
+        for (i in 0 until 8) if (secRect(i).contains(x, y)) return i
+        return 0
+    }
+
+    private fun zoomIn(times: Int) {
+        val r = canvasRect()
+        val cx = zoomCx
+        val cy = zoomCy
+        for (k in 0 until times) {
+            handler.postDelayed({
+                TapService.instance?.pinch(cx, cy, r.width() * 0.25f, r.width() * 0.7f, 350)
+            }, k * 850L)
+        }
     }
 
     private fun zoomOut(times: Int) {
         val r = canvasRect()
+        val cx = zoomCx
+        val cy = zoomCy
         for (k in 0 until times) {
             handler.postDelayed({
-                TapService.instance?.pinch(r.centerX(), r.centerY(), r.width() * 0.7f, r.width() * 0.25f, 350)
-            }, k * 750L)
-        }
-    }
-
-    // Moves a zoomed picture in a snake pattern: three drags sideways, one down, then back the other way.
-    private fun pan(svc: TapService, index: Int) {
-        val r = canvasRect()
-        val frac = PaintSettings.panPct / 100f
-        val row = index / 4
-        val step = index % 4
-        if (step < 3) {
-            val dx = r.width() * frac
-            val x1 = if (row % 2 == 0) r.right - r.width() * 0.15f else r.left + r.width() * 0.15f
-            val x2 = if (row % 2 == 0) x1 - dx else x1 + dx
-            svc.swipe(x1, r.centerY(), x2, r.centerY(), 300)
-        } else {
-            val y1 = r.bottom - r.height() * 0.15f
-            svc.swipe(r.centerX(), y1, r.centerX(), y1 - r.height() * frac, 300)
+                TapService.instance?.pinch(cx, cy, r.width() * 0.7f, r.width() * 0.25f, 350)
+            }, k * 850L)
         }
     }
 
@@ -306,7 +330,7 @@ class PaintService : Service() {
             }
         }
 
-        if (pal.isEmpty()) {
+        if (pal.isEmpty() && can.isEmpty()) {
             notPainting(svc, lines, now)
             return
         }
@@ -350,40 +374,66 @@ class PaintService : Service() {
         }
     }
 
+    // Works through the picture one section at a time. In each section it finds a number first, then finds the
+    // matching color in the color list (scrolling the list if needed), then paints every region with that number.
+    // A section is only left after it has been checked clear twice, zoomed in and at normal size.
     private fun paint(svc: TapService, pal: List<Tok>, can: List<Tok>, now: Long) {
-        val nums = pal.map { it.num }.distinct().sorted()
-        if (current !in nums || current in exhausted) {
-            val next = nums.firstOrNull { it !in exhausted }
-            if (next == null) {
-                // every visible color was tried and nothing was found: start over from the full picture
-                exhausted.clear()
-                tried.clear()
-                if (zoomLevel > 0) zoomOut(zoomLevel)
-                nextAt = now + 800L * zoomLevel + 2500
-                zoomLevel = 0
-                panIndex = 0
-                setStatus("Cannot find the numbers. Trying again.")
-                return
-            }
-            current = next
-            miss = 0
-            panIndex = 0
-            if (zoomLevel > 0) {
-                // each color starts from the full picture
-                zoomOut(zoomLevel)
-                nextAt = now + 800L * zoomLevel + 400
-                zoomLevel = 0
+        val whole = sec >= 8
+        val rect = if (whole) canvasRect() else secRect(sec)
+
+        if (!secReady) {
+            secReady = true
+            checks = 0
+            curNum = -1
+            bad.clear()
+            if (pass == 0 && !whole) {
+                zoomCx = rect.centerX()
+                zoomCy = rect.centerY()
+                zoomLevel = PaintSettings.zoomSteps
+                zoomIn(zoomLevel)
+                nextAt = now + 850L * zoomLevel + 400
+                setStatus("Zooming in")
                 return
             }
         }
-        val ptok = pal.first { it.num == current }
-        val targets = can.filter { it.num == current && (tried[key(it)] ?: 0) < 3 }
-            .sortedWith(compareBy({ (it.y / 60f).toInt() }, { it.x }))
-            .take(PaintSettings.maxTaps)
 
-        if (targets.isNotEmpty()) {
-            miss = 0
-            svc.tap(ptok.x, ptok.y)             // pick the color again, in case the game changed it
+        val inView = if (zoomLevel > 0) can else can.filter { rect.contains(it.x, it.y) }
+        val wanted = inView.filter { (tried[key(it)] ?: 0) < 3 && it.num !in bad }
+
+        if (wanted.isNotEmpty()) {
+            checks = 0
+            // the final check found a number that was missed: go back to its section
+            if (whole && finalLoops < 3) {
+                finalLoops++
+                val t = wanted[0]
+                sec = sectionOf(t.x, t.y)
+                secReady = false
+                pass = 1
+                fixing = true
+                nextAt = now + 300
+                setStatus("Found a missed number, going back")
+                return
+            }
+            val nums = wanted.map { it.num }.distinct()
+            val n = if (curNum in nums) curNum else (nums.minOrNull() ?: return)
+            if (n != curNum) {
+                curNum = n
+                palSteps = 0
+                palFlip = 0
+                palSig = ""
+            }
+            val ptok = pal.firstOrNull { it.num == n }
+            if (ptok == null) {
+                findColor(svc, pal, n, now)
+                return
+            }
+            palSteps = 0
+            palFlip = 0
+            palSig = ""
+            val targets = wanted.filter { it.num == n }
+                .sortedWith(compareBy({ (it.y / 60f).toInt() }, { it.x }))
+                .take(PaintSettings.maxTaps)
+            svc.tap(ptok.x, ptok.y)             // pick the color, again each time in case the game changed it
             var delay = 260L
             for (t in targets) {
                 val x = t.x
@@ -396,37 +446,78 @@ class PaintService : Service() {
             sinceTaps += targets.size
             PaintSettings.totalTaps += targets.size
             nextAt = now + delay + PaintSettings.scanMs
-            setStatus("Painting color $current")
+            setStatus("Painting number $n")
             return
         }
 
-        // none of this color on screen: wait, zoom in, then drag around, then give up on this color
-        miss++
-        if (miss == 1) {
-            nextAt = now + PaintSettings.scanMs
-            setStatus("Looking for color $current")
-        } else if (miss == 2 && zoomLevel < 2) {
-            zoomIn(svc)
-            zoomLevel++
-            miss = 1
-            nextAt = now + 900
-            setStatus("Zooming in")
-        } else if (panIndex < PaintSettings.panMax) {
-            pan(svc, panIndex)
-            panIndex++
-            nextAt = now + 800
-            setStatus("Moving the picture")
-        } else {
-            exhausted.add(current)
-            miss = 0
-            panIndex = 0
-            if (zoomLevel > 0) {
-                zoomOut(zoomLevel)
-                nextAt = now + 800L * zoomLevel + 400
-                zoomLevel = 0
-            }
-            setStatus("Color $current not found, trying the next")
+        // nothing left to paint in view: check it clear a few times in a row
+        checks++
+        if (checks < PaintSettings.checkMax) {
+            nextAt = now + 700
+            setStatus("Double-checking")
+            return
         }
+        checks = 0
+        if (pass == 0 && zoomLevel > 0) {
+            // zoomed in and clear: zoom out and check the same section at normal size
+            zoomOut(zoomLevel)
+            nextAt = now + 850L * zoomLevel + 500
+            zoomLevel = 0
+            pass = 1
+            curNum = -1
+            setStatus("Checking at normal size")
+            return
+        }
+        leaveSection(now)
+    }
+
+    private fun leaveSection(now: Long) {
+        if (sec >= 8) {
+            // the whole picture is clear
+            nextAt = now + 1500
+            setStatus("Every section is done. Waiting for the picture to finish.")
+            return
+        }
+        sec = if (fixing) 8 else sec + 1
+        fixing = false
+        secReady = false
+        pass = if (sec < 8 && PaintSettings.zoomSections && PaintSettings.zoomSteps > 0) 0 else 1
+        curNum = -1
+        bad.clear()
+        nextAt = now + 400
+        setStatus(if (sec >= 8) "Final check of the whole picture" else "Next section")
+    }
+
+    // The color for this number is not in the visible part of the color list: scroll the list.
+    private fun findColor(svc: TapService, pal: List<Tok>, n: Int, now: Long) {
+        val nums = pal.map { it.num }
+        val sig = nums.sorted().joinToString(",")
+        if (palSteps > 0 && sig == palSig) {
+            palFlip++            // the last scroll did not move the list, so try the other way
+            palDir = -palDir
+        }
+        if (palSteps == 0) {
+            palDir = if (nums.isEmpty()) 1 else if (n < (nums.minOrNull() ?: n)) -1 else 1
+        }
+        if (palFlip >= 2 || palSteps >= PaintSettings.palMax) {
+            bad.add(n)
+            palSteps = 0
+            palFlip = 0
+            palSig = ""
+            nextAt = now + 300
+            setStatus("Cannot find the color for $n, skipping it")
+            return
+        }
+        palSig = sig
+        palSteps++
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val y = if (pal.isNotEmpty()) pal.map { it.y }.average().toFloat()
+        else dm.heightPixels * (PaintSettings.palettePct + 100) / 200f
+        val dist = w * PaintSettings.palScrollPct / 100f
+        svc.swipe(w / 2 + palDir * dist / 2, y, w / 2 - palDir * dist / 2, y, 300)
+        nextAt = now + 800
+        setStatus("Scrolling the colors to find $n")
     }
 
     // ---- the overlay ----------------------------------------------------------------------------
@@ -500,9 +591,12 @@ class PaintService : Service() {
         sl("Time between taps", 20, 300, s.tapGapMs, " ms") { s.tapGapMs = it }
         sl("Regions per read", 1, 40, s.maxTaps, "") { s.maxTaps = it }
 
-        panel.addView(UiKit.txt(this, "Zoom and drag", 16f, UiKit.TEXT, true))
-        sl("Drag distance", 20, 70, s.panPct, " %") { s.panPct = it }
-        sl("Drags before giving up", 1, 20, s.panMax, "") { s.panMax = it }
+        panel.addView(UiKit.txt(this, "Sections and colors", 16f, UiKit.TEXT, true))
+        sw("Zoom into each section", s.zoomSections) { s.zoomSections = it }
+        sl("Zoom steps", 1, 2, s.zoomSteps, "") { s.zoomSteps = it }
+        sl("Clear checks before leaving", 1, 4, s.checkMax, "") { s.checkMax = it }
+        sl("Color list scroll distance", 20, 80, s.palScrollPct, " %") { s.palScrollPct = it }
+        sl("Scrolls before giving up on a color", 1, 20, s.palMax, "") { s.palMax = it }
 
         panel.addView(UiKit.txt(this, "After a picture", 16f, UiKit.TEXT, true))
         val pickHint = UiKit.txt(this, "Drag the pink circle onto the picture to choose. With the switch off, you pick the next picture yourself.", 13f, PaintUi.MUTED)

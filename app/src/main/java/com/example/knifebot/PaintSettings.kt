@@ -29,8 +29,11 @@ object PaintSettings {
     var picX = 540f            // where the next picture is chosen
     var picY = 1200f
     var nextWords = "next, continue, new picture, new game, done, great, awesome"
-    var panPct = 40            // how far one drag moves the picture, percent of the picture
-    var panMax = 8             // drags to try before giving up on a color
+    var zoomSections = true    // zoom in on each section so small numbers can be read
+    var zoomSteps = 1          // how many pinch zooms for each section
+    var checkMax = 2           // clear reads in a row before a section is left
+    var palScrollPct = 50      // how far one scroll moves the color list, percent of the screen width
+    var palMax = 10            // scrolls to try before giving up on a color
 
     var pictures = 0           // pictures finished, all time
     var totalTaps = 0          // regions painted, all time
@@ -59,8 +62,11 @@ object PaintSettings {
         picX = sp.getFloat("picX", picX)
         picY = sp.getFloat("picY", picY)
         nextWords = sp.getString("nextWords", nextWords) ?: nextWords
-        panPct = sp.getInt("panPct", panPct)
-        panMax = sp.getInt("panMax", panMax)
+        zoomSections = sp.getBoolean("zoomSections", zoomSections)
+        zoomSteps = sp.getInt("zoomSteps", zoomSteps)
+        checkMax = sp.getInt("checkMax", checkMax)
+        palScrollPct = sp.getInt("palScrollPct", palScrollPct)
+        palMax = sp.getInt("palMax", palMax)
     }
 
     fun save(ctx: Context) {
@@ -76,8 +82,11 @@ object PaintSettings {
             .putFloat("picX", picX)
             .putFloat("picY", picY)
             .putString("nextWords", nextWords)
-            .putInt("panPct", panPct)
-            .putInt("panMax", panMax)
+            .putBoolean("zoomSections", zoomSections)
+            .putInt("zoomSteps", zoomSteps)
+            .putInt("checkMax", checkMax)
+            .putInt("palScrollPct", palScrollPct)
+            .putInt("palMax", palMax)
             .putInt("pictures", pictures)
             .putInt("totalTaps", totalTaps)
             .apply()
@@ -88,7 +97,7 @@ object PaintSettings {
         palettePct = 80; canvasPct = 12; scanMs = 500; tapGapMs = 70; maxTaps = 14; capPct = 100
         autoPick = false
         nextWords = "next, continue, new picture, new game, done, great, awesome"
-        panPct = 40; panMax = 8
+        zoomSections = true; zoomSteps = 1; checkMax = 2; palScrollPct = 50; palMax = 10
         pictures = 0; totalTaps = 0
         screenDefaults(ctx)
     }
