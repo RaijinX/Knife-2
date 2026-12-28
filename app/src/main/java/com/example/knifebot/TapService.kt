@@ -157,7 +157,7 @@ class TapService : AccessibilityService() {
     // Every visible label on screen with its center, for the Ad guard to read countdowns without a screenshot.
     fun screenTexts(): List<Triple<String, Float, Float>> {
         val out = ArrayList<Triple<String, Float, Float>>()
-        val root = rootInActiveWindow ?: return out
+        val rootList = roots()
         fun visit(n: AccessibilityNodeInfo, depth: Int) {
             if (depth > 40 || out.size > 200) return
             val label = (n.text ?: n.contentDescription)?.toString()?.trim()
@@ -171,7 +171,7 @@ class TapService : AccessibilityService() {
                 visit(c, depth + 1)
             }
         }
-        visit(root, 0)
+        for (r0 in rootList) visit(r0, 0)
         return out
     }
 
@@ -200,7 +200,8 @@ class TapService : AccessibilityService() {
     // Last resort: reads every label on the screen and presses the best exit-type button.
     // Returns what it pressed, or null when it found nothing.
     fun tapExitButton(): String? {
-        val root = rootInActiveWindow ?: return null
+        val rootList = roots()
+        if (rootList.isEmpty()) return null
         val dm = resources.displayMetrics
         var best: AccessibilityNodeInfo? = null
         var bestRank = 99
@@ -226,6 +227,13 @@ class TapService : AccessibilityService() {
                         shown = "a corner icon"
                     }
                 }
+                if (rank == 99 && n.isEnabled) {
+                    val id = n.viewIdResourceName
+                    if (id != null && PopupCloser.isCloseId(id)) {
+                        rank = 1
+                        shown = "button " + id.substringAfter('/')
+                    }
+                }
                 if (rank < bestRank) {
                     bestRank = rank
                     best = n
@@ -237,38 +245,83 @@ class TapService : AccessibilityService() {
                 visit(c, depth + 1)
             }
         }
-        visit(root, 0)
+        for (r0 in rootList) visit(r0, 0)
         val hit = best ?: return null
         press(hit)
         return "'$bestLabel'"
     }
 
     // True when a close-type button is on screen. Does not press it.
-    fun hasCloseNode(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        return findClose(root) != null
+    fun hasCloseNode(corner: Boolean = false): Boolean = findCloseNode(corner) != null
+
+    // Every window on screen except this app, system screens, the keyboard and the home screen.
+    // Ads often sit in a window of their own, so the active window alone is not enough.
+    private fun roots(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        try {
+            for (w in windows) {
+                val r = w.root ?: continue
+                val p = r.packageName?.toString() ?: continue
+                if (isSystemWindow(p) || isLauncher(p)) continue
+                out.add(r)
+            }
+        } catch (ex: Exception) {
+        }
+        if (out.isEmpty()) {
+            val r = rootInActiveWindow
+            if (r != null) {
+                val p = r.packageName?.toString()
+                if (p != null && !isSystemWindow(p) && !isLauncher(p)) out.add(r)
+            }
+        }
+        return out
     }
 
-    // Looks for a close-type button in the screen's accessibility tree and presses it.
-    fun closePopupByNodes(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val found = findClose(root) ?: return false
-        var n: AccessibilityNodeInfo? = found
-        while (n != null && !n.isClickable) n = n.parent
-        if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-        val r = Rect()
-        found.getBoundsInScreen(r)
-        tap(r.exactCenterX(), r.exactCenterY())
+    // Looks for the best exit button in the screen's accessibility tree and presses it.
+    // corner = true also allows unlabeled small buttons in the top corners (the usual place for an ad's X).
+    fun closePopupByNodes(corner: Boolean = false): Boolean {
+        val found = findCloseNode(corner) ?: return false
+        press(found)
         return true
     }
 
-    private fun findClose(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val label = (n.text ?: n.contentDescription)?.toString() ?: ""
-        if (n.isVisibleToUser && (PopupCloser.isCloseText(label) || PopupCloser.isXGlyph(label))) return n
-        for (i in 0 until n.childCount) {
-            val c = n.getChild(i) ?: continue
-            findClose(c)?.let { return it }
+    // Best match first: a label such as Skip, Close or X, then a view id such as btn_close or skip_button,
+    // then an unlabeled clickable icon in a top corner. Disabled buttons (a Skip that is still counting down) are ignored.
+    private fun findCloseNode(corner: Boolean): AccessibilityNodeInfo? {
+        val dm = resources.displayMetrics
+        var best: AccessibilityNodeInfo? = null
+        var bestRank = 99
+
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 40) return
+            if (n.isVisibleToUser && n.isEnabled) {
+                val label = (n.text ?: n.contentDescription)?.toString() ?: ""
+                var rank = 99
+                if (label.isNotEmpty() && (PopupCloser.isCloseText(label) || PopupCloser.isXGlyph(label))) rank = 0
+                if (rank == 99) {
+                    val id = n.viewIdResourceName
+                    if (id != null && PopupCloser.isCloseId(id)) rank = 1
+                }
+                if (rank == 99 && corner && label.isEmpty() && n.isClickable) {
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    val lim = (dm.widthPixels * 0.15f).toInt()
+                    val small = r.width() in 1..lim && r.height() in 1..lim
+                    val top = r.centerY() < dm.heightPixels * 0.2f &&
+                        (r.centerX() < dm.widthPixels * 0.25f || r.centerX() > dm.widthPixels * 0.75f)
+                    if (small && top) rank = 2
+                }
+                if (rank < bestRank) {
+                    bestRank = rank
+                    best = n
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                visit(c, depth + 1)
+            }
         }
-        return null
+        for (r in roots()) visit(r, 0)
+        return best
     }
 }

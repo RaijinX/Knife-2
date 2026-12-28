@@ -15,9 +15,49 @@ object PopupCloser {
         "done", "back", "continue", "ok", "okay", "got it", "resume", "return", "no", "next",
         "hide", "collapse", "continue playing", "tap to continue", "skip", "close"
     )
+    // Screen names that ad networks use: Google (AdActivity), AppLovin, Unity Ads, ironSource, Vungle/Liftoff, Chartboost,
+    // Mintegral, Pangle/ByteDance, InMobi, AdColony, Fyber, Tapjoy, Meta Audience Network, StartApp, Yandex, myTarget and more.
     private val adClass = Regex(
-        "(?i)(\\.ads?\\.|adactivity|interstitial|reward|applovin|maxad|vungle|ironsource|chartboost|" +
-            "mintegral|inmobi|adcolony|fyber|inneractive|pangle|tapjoy|admob|unityads|fullscreencontent|videoplayer)")
+        "(?i)(\\.ads?\\.|adactivity|adunit|interstitial|reward|applovin|maxad|fullscreenad|vungle|liftoff|ironsource|" +
+            "controlleractivity|chartboost|cbimpression|mintegral|mbridge|inmobi|adcolony|fyber|inneractive|pangle|" +
+            "bytedance|openadsdk|ttfullscreen|ttreward|tapjoy|tjadunit|audiencenetwork|startapp|overlayactivity|" +
+            "mytarget|yandexads|ogury|bigo|hyprmx|digitalturbine|moloco|smaato|criteo|mopub|admob|unityads|" +
+            "fullscreencontent|videoplayer|adview|adwebview|playable|customtab)")
+
+    // Skip and close words in other languages. Each group is skip, close, dismiss.
+    private val worldWords = setOf(
+        "omitir", "saltar", "cerrar", "cerrar anuncio", "omitir anuncio", "saltar anuncio", "ahora no", "no, gracias",
+        "passer", "ignorer", "fermer", "passer la pub", "pas maintenant", "non merci",
+        "\u00FCberspringen", "schlie\u00DFen", "schliessen", "werbung \u00FCberspringen", "nicht jetzt", "nein danke",
+        "pular", "fechar", "pular an\u00FAncio", "agora n\u00E3o", "n\u00E3o, obrigado",
+        "salta", "chiudi", "salta annuncio", "non ora", "no grazie",
+        "\u043F\u0440\u043E\u043F\u0443\u0441\u0442\u0438\u0442\u044C", "\u0437\u0430\u043A\u0440\u044B\u0442\u044C",
+        "atla", "kapat", "overslaan", "sluiten"
+    )
+    private val cjkWords = listOf(
+        "\u8DF3\u8FC7", "\u8DF3\u904E", "\u5173\u95ED", "\u95DC\u9589",
+        "\u30B9\u30AD\u30C3\u30D7", "\u9589\u3058\u308B", "\uAC74\uB108\uB6F0\uAE30", "\uB2EB\uAE30",
+        "\u062A\u062E\u0637\u064A", "\u0625\u063A\u0644\u0627\u0642"
+    )
+    // Fixed phrases ad screens use for their exit button.
+    private val adPhrases = setOf(
+        "skip ad", "skip ads", "skip video", "skip advertisement", "skip intro", "skip >", "skip >>", "skip |>",
+        "close ad", "close ads", "close advertisement", "close button", "advertisement close button", "ad close",
+        "dismiss ad", "remind me later", "ask me later", "not now", "no thanks", "no, thanks",
+        "continue to app", "continue to game", "continue to video", "resume game", "return to game",
+        "back to game", "back to app", "continue without ads", "close offer", "close this"
+    )
+    // Words that mean buying or installing, in other languages too. A button with one of these is never pressed.
+    private val worldBlock = setOf(
+        "instalar", "abrir", "comprar", "descargar", "actualizar", "gratis", "suscribirse",
+        "installer", "ouvrir", "acheter", "t\u00E9l\u00E9charger", "installieren", "\u00F6ffnen", "kaufen",
+        "herunterladen", "abonnieren", "baixar", "assinar", "instalar agora", "scarica", "acquista", "installa",
+        "\u5B89\u88C5", "\u6253\u5F00", "\u4E0B\u8F7D", "\u8D2D\u4E70",
+        "\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB", "\u8A2D\uCE58", "\u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C",
+        "\u043E\u0442\u043A\u0440\u044B\u0442\u044C", "\u043A\u0443\u043F\u0438\u0442\u044C"
+    )
+    private val closeId = Regex("(?i)(close|skip|dismiss|cross|exit|btn_?x|iv_?x|x_?btn|x_?button|xbutton|ad_?x)")
+    private val notButtonId = Regex("(?i)(countdown|count_down|timer|progress|remaining|seconds|reward_?text|label|title)")
     private val coreWords = setOf("close", "skip", "dismiss", "cancel")
 
     fun isXGlyph(raw: String): Boolean {
@@ -51,8 +91,15 @@ object PopupCloser {
         return 99
     }
 
+    // A view id such as com.game:id/btn_close or skip_button, set by the ad network.
+    fun isCloseId(id: String): Boolean {
+        val name = id.substringAfter('/')
+        return closeId.containsMatchIn(name) && !notButtonId.containsMatchIn(name)
+    }
+
     fun isBlocked(raw: String): Boolean {
         val t = raw.trim().lowercase()
+        if (worldBlock.any { t == it || t.startsWith(it + " ") }) return true
         val parts = t.split(" ", ",", ".", "!")
         return blockList.items().any { if (it.contains(' ')) t.contains(it) else it in parts }
     }
@@ -62,7 +109,8 @@ object PopupCloser {
         if (t.isEmpty() || t.length > 25) return false
         if (isBlocked(t)) return false
         if (isXGlyph(t) || isDoubleArrow(t)) return true
-        if (t in closeList.items()) return true
+        if (t in closeList.items() || t in adPhrases || t in worldWords) return true
+        if (t.length <= 8 && cjkWords.any { t.contains(it) }) return true
         val words = t.split(" ", ",", ".", "!", ">", "\u00BB", "|").filter { it.isNotEmpty() }
         if (words.isEmpty()) return false
         if (words.size <= 4 && words[0] in coreWords) return true

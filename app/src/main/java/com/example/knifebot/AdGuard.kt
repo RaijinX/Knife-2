@@ -249,10 +249,12 @@ object AdGuard {
         val dm = svc.resources.displayMetrics
         scan(svc.screenTexts(), dm.widthPixels.toFloat(), dm.heightPixels.toFloat(), now)
         if (awayWindow && since != 0L) lastSeen = now
-        if (now - lastTap > 1200 && svc.hasCloseNode()) {
+        // after the wait, unlabeled icon buttons in the top corners count too
+        val corner = since != 0L && ready(now)
+        if (now - lastTap > 1200 && svc.hasCloseNode(corner)) {
             signal(now, "close button")
             if (ready(now)) {
-                svc.closePopupByNodes()
+                svc.closePopupByNodes(corner)
                 onClosed("pressed a close button (screen reader)", now)
                 return
             }
@@ -338,11 +340,20 @@ object AdGuard {
                     note("Last resort: tapped '" + bl.take(16) + "' on the screen")
                 }
             }
-            step == 4 -> {
+            step == 4 || step == 5 -> {
+                // the X of most ads is in the top-right corner, and Unity's skip is usually top-left
+                val dm = svc.resources.displayMetrics
+                val w = dm.widthPixels.toFloat()
+                val h = dm.heightPixels.toFloat()
+                if (step == 4) svc.tap(w * 0.93f, h * 0.07f) else svc.tap(w * 0.07f, h * 0.07f)
+                lastTap = now
+                note(if (step == 4) "Last resort: tapped the top-right corner" else "Last resort: tapped the top-left corner")
+            }
+            step == 6 -> {
                 svc.pressBack()
                 note("Last resort: pressed Back")
             }
-            step == 5 -> {
+            step == 7 -> {
                 val g = gamePkg ?: AppLock.lockedPkg
                 if (g != null) svc.launch(g)
                 note("Last resort: reopened the game")
