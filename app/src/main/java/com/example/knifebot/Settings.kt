@@ -48,6 +48,16 @@ object Settings {
     var forceTapSec = 5        // tap anyway after this many seconds without a tap, 0 = off
     var xIconOn = true         // look for drawn X buttons in the screen corners
 
+    // smart play
+    var readScoreOn = true     // read the score on the game over screen
+    var beatBestOn = true      // change settings by itself when it cannot beat the highest score
+    var beatAfter = 2          // failed tries before it starts changing settings
+    var stageDelayOn = true    // wait at the start of each stage when stuck
+    var stageDelayAfter = 4    // extra failed tries before the stage wait starts, 0 = always
+    var stageDelayMs = 1500    // how long to wait at the start of a stage
+    var lastResortOn = true    // after an interruption, read the whole screen and press an exit button
+    var lastResortSec = 8      // seconds to wait before the last resort
+
     // popups and auto-tune
     var popupOn = true
     var popupEveryMs = 0
@@ -105,6 +115,14 @@ object Settings {
         maxSpeedDps = 900
         xIconOn = true
         forceTapSec = 5
+        readScoreOn = true
+        beatBestOn = true
+        beatAfter = 2
+        stageDelayOn = true
+        stageDelayAfter = 4
+        stageDelayMs = 1500
+        lastResortOn = true
+        lastResortSec = 8
     }
 
     // The first time, the ring and tap spot are placed to suit this screen.
@@ -156,6 +174,14 @@ object Settings {
         maxSpeedDps = sp.getInt("maxSpeedDps", maxSpeedDps)
         xIconOn = sp.getBoolean("xIconOn", xIconOn)
         forceTapSec = sp.getInt("forceTapSec", forceTapSec)
+        readScoreOn = sp.getBoolean("readScoreOn", readScoreOn)
+        beatBestOn = sp.getBoolean("beatBestOn", beatBestOn)
+        beatAfter = sp.getInt("beatAfter", beatAfter)
+        stageDelayOn = sp.getBoolean("stageDelayOn", stageDelayOn)
+        stageDelayAfter = sp.getInt("stageDelayAfter", stageDelayAfter)
+        stageDelayMs = sp.getInt("stageDelayMs", stageDelayMs)
+        lastResortOn = sp.getBoolean("lastResortOn", lastResortOn)
+        lastResortSec = sp.getInt("lastResortSec", lastResortSec)
         // older saves keep the short word list, so give them the new one once
         if (sp.getInt("ver", 1) < VERSION) closeWords = DEFAULT_CLOSE
         return true
@@ -198,6 +224,14 @@ object Settings {
             .putInt("maxSpeedDps", maxSpeedDps)
             .putBoolean("xIconOn", xIconOn)
             .putInt("forceTapSec", forceTapSec)
+            .putBoolean("readScoreOn", readScoreOn)
+            .putBoolean("beatBestOn", beatBestOn)
+            .putInt("beatAfter", beatAfter)
+            .putBoolean("stageDelayOn", stageDelayOn)
+            .putInt("stageDelayAfter", stageDelayAfter)
+            .putInt("stageDelayMs", stageDelayMs)
+            .putBoolean("lastResortOn", lastResortOn)
+            .putInt("lastResortSec", lastResortSec)
             .putInt("ver", VERSION)
             .apply()
     }

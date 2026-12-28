@@ -29,6 +29,8 @@ class KnifeDetector(private val scale: Float) {
     private var ready = false
     private var lastStamp = 0L
     private var speed = 0f
+    private var stageFlag = false
+    private var lastStageNs = 0L
 
     private val reds = Array(rings) { IntArray(bins) }
     private val greens = Array(rings) { IntArray(bins) }
@@ -41,6 +43,13 @@ class KnifeDetector(private val scale: Float) {
     // Forget the past marks. Used when the ring is moved, because old marks no longer line up.
     fun resetHistory() {
         history.clear()
+    }
+
+    // True once after the stuck knives disappear, which means a new stage started.
+    fun consumeStageChange(): Boolean {
+        val v = stageFlag
+        stageFlag = false
+        return v
     }
 
     private fun median(vals: IntArray, count: Int): Int {
@@ -120,7 +129,17 @@ class KnifeDetector(private val scale: Float) {
         ready = true
 
         history.add(Frame(stamp, clean))
-        while (history.size > 1 && stamp - history[0].t > 500_000_000L) history.removeAt(0)
+        while (history.size > 1 && stamp - history[0].t > 800_000_000L) history.removeAt(0)
+
+        // a new stage: most of the marks (stuck knives) vanish at once
+        if (history.size > 4 && stamp - lastStageNs > 1_500_000_000L) {
+            val before = history[0].hit.count { it }
+            val now = clean.count { it }
+            if (before >= 8 && now * 10 <= before * 3) {
+                stageFlag = true
+                lastStageNs = stamp
+            }
+        }
 
         if (s.autoSpeed) {
             measureSpeed(stamp, clean)

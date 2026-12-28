@@ -86,6 +86,15 @@ class OverlayService : Service() {
     private var xSeenX = -1000f
     private var xSeenY = -1000f
     private var visionLabel: TextView? = null
+    private var smartLabel: TextView? = null
+    private lateinit var smartBtn: Button
+    private var panelMode = 0          // 0 closed, 1 settings menu, 2 smart play menu
+    private var gamePkg: String? = null
+    private var intrSince = 0L         // when the current interruption began, 0 = none
+    private var intrStep = 0
+    private var intrNextAt = 0L
+    private var lastIntrLog = 0L
+    private var exitDone = false
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
@@ -95,7 +104,141 @@ class OverlayService : Service() {
 
     private fun dp(v: Int) = UiKit.dp(this, v)
 
-    private fun menuIsOpen() = ::scroll.isInitialized && scroll.visibility == View.VISIBLE
+    private fun menuIsOpen() = ::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 1
+
+    // Anything that needs the game over screen or the popups read.
+    private fun watchScreen() = Settings.tuneOn || Settings.readScoreOn || Settings.beatBestOn || Settings.stageDelayOn
+
+    private fun beginRun() {
+        Stats.startRun(this)
+        val svc = TapService.instance
+        var pkg: String? = AppLock.lockedPkg
+        if (pkg == null && svc != null) {
+            val c = svc.currentPkg
+            if (c != null && !svc.isHome(c)) pkg = c
+        }
+        gamePkg = pkg
+        intrSince = 0L
+        intrStep = 0
+        Coach.stageStart(SystemClock.uptimeMillis())
+    }
+
+    private fun endRun() {
+        Stats.endRun(this)
+        intrSince = 0L
+        intrStep = 0
+        gamePkg = null
+    }
+
+    // TapService tells us every time another screen comes to the front.
+    fun onWindowChanged(pkg: String, cls: String) {
+        if (!running) return
+        val svc = TapService.instance ?: return
+        val game = gamePkg
+        if (game == null) {
+            if (!svc.isHome(pkg)) gamePkg = pkg
+            return
+        }
+        if (pkg == game) {
+            if (PopupCloser.isAdClass(cls)) markInterrupted("Ad or offer screen opened", true) else clearInterrupt()
+        } else if (!svc.isHome(pkg)) {
+            markInterrupted("Switched to another app: $pkg", true)
+        }
+    }
+
+    // resolve = true: the game is not on screen, so the bot stops throwing and, as a last resort, presses an exit button.
+    private fun markInterrupted(text: String, resolve: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (resolve) {
+            if (intrSince != 0L) return
+            intrSince = now
+            intrStep = 0
+            intrNextAt = 0L
+            lastIntrLog = now
+            Stats.onInterrupt(text, this)
+        } else if (now - lastIntrLog > 3000) {
+            lastIntrLog = now
+            Stats.onInterrupt(text, this)
+        }
+    }
+
+    private fun clearInterrupt() {
+        if (intrSince == 0L) return
+        val now = SystemClock.uptimeMillis()
+        val secs = (now - intrSince) / 1000
+        intrSince = 0L
+        intrStep = 0
+        Stats.log("Back in the game after $secs s", this)
+        Coach.stageStart(now)
+    }
+
+    // Reads the whole screen and presses the exit button, whatever it is. Each try goes one step further:
+    // screen reader labels, then the text and drawn X on the picture, then Back, then reopening the game.
+    private fun lastResort(img: Image, now: Long) {
+        intrStep++
+        intrNextAt = now + 2500
+        val svc = TapService.instance
+        when {
+            intrStep <= 3 -> {
+                val label = svc?.tapExitButton()
+                if (label != null) {
+                    Stats.log("Last resort: pressed $label", this)
+                    return
+                }
+                exitDone = false
+                if (!ocrBusy) {
+                    ocrBusy = true
+                    val bmp = toBitmap(img)
+                    recognizer.process(InputImage.fromBitmap(bmp, 0))
+                        .addOnSuccessListener { res ->
+                            var bestRank = 99
+                            var bx = 0f
+                            var by = 0f
+                            var bl = ""
+                            for (block in res.textBlocks) for (line in block.lines) {
+                                val box = line.boundingBox ?: continue
+                                val rk = PopupCloser.exitRank(line.text)
+                                if (rk < bestRank) {
+                                    bestRank = rk
+                                    bx = box.centerX() / scale
+                                    by = box.centerY() / scale
+                                    bl = line.text
+                                }
+                            }
+                            if (bestRank < 99 && !exitDone) {
+                                exitDone = true
+                                TapService.instance?.tap(bx, by)
+                                Stats.log("Last resort: tapped '$bl' on the screen", this@OverlayService)
+                            }
+                            ocrBusy = false
+                        }
+                        .addOnFailureListener { ocrBusy = false }
+                }
+                XFinder.scan(img, scale) { x, y ->
+                    handler.post {
+                        if (!exitDone) {
+                            exitDone = true
+                            TapService.instance?.tap(x, y)
+                            Stats.log("Last resort: tapped a drawn X", this@OverlayService)
+                        }
+                    }
+                }
+            }
+            intrStep == 4 -> {
+                svc?.pressBack()
+                Stats.log("Last resort: pressed Back", this)
+            }
+            intrStep == 5 -> {
+                val g = gamePkg
+                if (g != null) svc?.launch(g)
+                Stats.log("Last resort: reopened the game", this)
+            }
+            else -> {
+                Stats.log("Last resort: gave up, back to throwing", this)
+                clearInterrupt()
+            }
+        }
+    }
 
     private fun startLoop() {
         if (loopOn) return
@@ -114,7 +257,15 @@ class OverlayService : Service() {
                     detector.update(img)
                     val clear = detector.gapIsClear()
                     if (running) {
-                        if ((Settings.popupOn || Settings.tuneOn) && now - lastPopup > Settings.popupEveryMs) {
+                        if (detector.consumeStageChange()) Coach.stageStart(now)
+                        if (intrSince != 0L && now - intrSince > Settings.lastResortSec * 1000L) {
+                            if (Settings.lastResortOn) {
+                                if (now >= intrNextAt) lastResort(img, now)
+                            } else {
+                                clearInterrupt()
+                            }
+                        }
+                        if ((Settings.popupOn || watchScreen()) && now - lastPopup > Settings.popupEveryMs) {
                             lastPopup = now
                             scanPopup(img)
                         }
@@ -122,10 +273,14 @@ class OverlayService : Service() {
                             lastXScan = now
                             scanXIcon(img)
                         }
-                        val forced = Settings.forceTapSec > 0 && now - lastTap > Settings.forceTapSec * 1000L
-                        if (forced || (clear && now > Tuner.pauseUntil && now - lastTap > Settings.cooldownMs)) {
+                        val away = intrSince != 0L   // the game is not on screen, so do not throw
+                        val forced = !away && Settings.forceTapSec > 0 && now - lastTap > Settings.forceTapSec * 1000L
+                        val normal = !away && clear && now >= Coach.holdUntil && now > Tuner.pauseUntil &&
+                            now - lastTap > Settings.cooldownMs
+                        if (forced || normal) {
                             TapService.instance?.tap(Settings.tapX, Settings.tapY)
                             Tuner.onTap()
+                            Stats.onTap(this@OverlayService)
                             lastTap = now
                         }
                     }
@@ -160,6 +315,9 @@ class OverlayService : Service() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            if (::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 2) {
+                smartLabel?.text = smartSummary()
+            }
             if (menuIsOpen()) {
                 ring.invalidate()
                 visionLabel?.text = "Speed " + Vision.speedDps.toInt() + " deg/s | Look-ahead " +
@@ -184,6 +342,8 @@ class OverlayService : Service() {
 
         Settings.load(this)
         Tuner.load(this)
+        Stats.load(this)
+        Coach.load(this)
 
         @Suppress("DEPRECATION")
         val data = i.getParcelableExtra<Intent>("data")
@@ -216,7 +376,10 @@ class OverlayService : Service() {
 
     // Reads the screen text: closes popups, spots the game over screen, taps Retry.
     private fun scanPopup(img: Image) {
-        if (Settings.popupOn && TapService.instance?.closePopupByNodes() == true) return
+        if (Settings.popupOn && TapService.instance?.closePopupByNodes() == true) {
+            markInterrupted("Closed a popup (screen reader)", false)
+            return
+        }
         if (ocrBusy) return
         ocrBusy = true
         val bmp = toBitmap(img)
@@ -224,7 +387,10 @@ class OverlayService : Service() {
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { res ->
                 val now = SystemClock.uptimeMillis()
-                if (Settings.tuneOn && Tuner.isGameOver(res.text)) Tuner.onLoss(now, this@OverlayService)
+                if (watchScreen() && Tuner.isGameOver(res.text)) {
+                    val read = if (Settings.readScoreOn) ScoreReader.parse(res.text) else null
+                    Tuner.onLoss(now, this@OverlayService, read)
+                }
                 var tapped = false
                 for (block in res.textBlocks) for (line in block.lines) {
                     val box = line.boundingBox ?: continue
@@ -233,13 +399,19 @@ class OverlayService : Service() {
                     // a lone X counts anywhere, as long as it is small
                     val lone = PopupCloser.isXGlyph(line.text) && box.width() / scale < screenW * 0.2f
                     val close = Settings.popupOn && (PopupCloser.isCloseText(line.text) || lone)
-                    val again = Settings.tuneOn && Settings.autoRestart && Tuner.isRestart(line.text)
+                    val again = watchScreen() && Settings.autoRestart && Tuner.isRestart(line.text)
                     if (!tapped && (close || again)) {
                         TapService.instance?.tap(cx, cy)
                         tapped = true
+                        if (again && !close) {
+                            Stats.onRestart(this@OverlayService)
+                            Coach.stageStart(now)
+                        } else {
+                            markInterrupted("Closed: " + line.text.take(20), false)
+                        }
                     }
                 }
-                statusLabel.text = Tuner.status
+                statusLabel.text = Tuner.status + "\n" + Coach.status
                 ocrBusy = false
             }
             .addOnFailureListener { ocrBusy = false }
@@ -263,7 +435,7 @@ class OverlayService : Service() {
     // Button size, menu size and opacity, straight from Settings.
     private fun sizeViews() {
         val b = dp(Settings.btnDp)
-        for (v in listOf(moveBtn, goBtn, menuBtn, lockBtn)) {
+        for (v in listOf(moveBtn, goBtn, menuBtn, lockBtn, smartBtn)) {
             val lp = LinearLayout.LayoutParams(b, b)
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             v.layoutParams = lp
@@ -372,6 +544,48 @@ class OverlayService : Service() {
         })
     }
 
+    private fun smartSummary(): String {
+        val last = if (Stats.lastScores.isEmpty()) "none yet" else Stats.lastScores.joinToString(", ")
+        return "Highest score: " + Stats.highScore + "\nLast 5: " + last + "\n" + Coach.status
+    }
+
+    // The smart play menu: scores, and the switches for the features that read scores and change settings.
+    private fun buildSmartPanel() {
+        panel.removeAllViews()
+        val s = Settings
+
+        fun sl(name: String, min: Int, max: Int, v: Int, suffix: String, set: (Int) -> Unit) {
+            UiKit.slider(this, panel, name, min, max, v, suffix, { set(it) }, { Settings.save(this) })
+        }
+
+        fun sw(label: String, on: Boolean, set: (Boolean) -> Unit) {
+            UiKit.switchRow(this, panel, label, on) { set(it); Settings.save(this) }
+        }
+
+        panel.addView(UiKit.txt(this, "Smart play", 16f, UiKit.TEXT, true))
+        smartLabel = UiKit.txt(this, smartSummary(), 13f, UiKit.GREEN)
+        smartLabel!!.setPadding(0, dp(4), 0, dp(6))
+        panel.addView(smartLabel)
+
+        sw("Read the score", s.readScoreOn) { s.readScoreOn = it }
+        sw("Change settings to beat the highest score", s.beatBestOn) { s.beatBestOn = it }
+        sl("Start changing after", 1, 10, s.beatAfter, " tries") { s.beatAfter = it }
+        sw("Wait at the start of each stage when stuck", s.stageDelayOn) { s.stageDelayOn = it }
+        sl("Start waiting after more tries", 0, 20, s.stageDelayAfter, " tries") { s.stageDelayAfter = it }
+        sl("Wait time", 300, 4000, s.stageDelayMs, " ms") { s.stageDelayMs = it }
+        sw("Last resort exit button after an interruption", s.lastResortOn) { s.lastResortOn = it }
+        sl("Wait before the last resort", 3, 30, s.lastResortSec, " sec") { s.lastResortSec = it }
+
+        panel.addView(UiKit.pill(this, "Clear scores and logs", UiKit.RED) {
+            Stats.clear(this)
+            Coach.reset(this)
+            smartLabel?.text = smartSummary()
+        })
+        panel.addView(UiKit.pill(this, "All smart settings...", UiKit.BLUE) {
+            startActivity(Intent(this, SmartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+    }
+
     private fun buildOverlay() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
@@ -428,12 +642,14 @@ class OverlayService : Service() {
         goBtn = smallButton("GO", UiKit.GREEN)
         menuBtn = smallButton("MENU", UiKit.PURPLE)
         lockBtn = smallButton("LOCK", UiKit.GREY)
+        smartBtn = smallButton("SMART", 0xFFE67E22.toInt())
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.addView(moveBtn)
         row.addView(goBtn)
         row.addView(menuBtn)
         row.addView(lockBtn)
+        row.addView(smartBtn)
 
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
@@ -457,16 +673,38 @@ class OverlayService : Service() {
             goBtn.background = UiKit.rounded(if (running) UiKit.RED else UiKit.GREEN, 10, this)
             if (running) {
                 lastTap = SystemClock.uptimeMillis()   // the 5 second timer starts when you press GO
+                beginRun()
                 startLoop()
+            } else {
+                endRun()
             }
         }
 
         menuBtn.setOnClickListener {
-            val open = scroll.visibility == View.GONE
-            if (open) { buildPanel(); startLoop() }
+            val open = !(scroll.visibility == View.VISIBLE && panelMode == 1)
+            if (open) {
+                panelMode = 1
+                buildPanel()
+                startLoop()
+            } else {
+                panelMode = 0
+            }
             scroll.visibility = if (open) View.VISIBLE else View.GONE
             ring.visibility = if (open) View.VISIBLE else View.GONE
             tapMarker.visibility = if (open) View.VISIBLE else View.GONE
+        }
+
+        smartBtn.setOnClickListener {
+            val open = !(scroll.visibility == View.VISIBLE && panelMode == 2)
+            if (open) {
+                panelMode = 2
+                buildSmartPanel()
+            } else {
+                panelMode = 0
+            }
+            scroll.visibility = if (open) View.VISIBLE else View.GONE
+            ring.visibility = View.GONE
+            tapMarker.visibility = View.GONE
         }
 
         // LOCK: stay on the app that is open now. Tap again to unlock.
@@ -527,6 +765,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         running = false
+        Stats.endRun(this)
         instance = null
         AppLock.unlock()
         handler.removeCallbacksAndMessages(null)

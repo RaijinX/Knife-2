@@ -18,7 +18,8 @@ class TapService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastReturn = 0L
-    @Volatile private var currentPkg: String? = null
+    @Volatile var currentPkg: String? = null
+        private set
 
     override fun onServiceConnected() { instance = this }
 
@@ -36,6 +37,7 @@ class TapService : AccessibilityService() {
         val pkg = e.packageName?.toString() ?: return
         if (isSystemWindow(pkg)) return
         currentPkg = pkg
+        OverlayService.instance?.onWindowChanged(pkg, e.className?.toString() ?: "")
         val locked = AppLock.lockedPkg ?: return
         if (OverlayService.instance == null) return   // the lock only works while the bot is running
         if (pkg == locked || isLauncher(pkg)) return  // Home always works, so you can never get stuck
@@ -53,6 +55,8 @@ class TapService : AccessibilityService() {
         val imm = getSystemService(InputMethodManager::class.java) ?: return emptySet()
         return imm.enabledInputMethodList.map { it.packageName }.toSet()
     }
+
+    fun isHome(pkg: String): Boolean = isLauncher(pkg)
 
     private fun isLauncher(pkg: String): Boolean {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -88,6 +92,74 @@ class TapService : AccessibilityService() {
         val g = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(p, 0, 30)).build()
         dispatchGesture(g, null, null)
+    }
+
+    fun pressBack() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+    }
+
+    fun launch(pkg: String) {
+        val launch = packageManager.getLaunchIntentForPackage(pkg) ?: return
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        try {
+            startActivity(launch)
+        } catch (ex: Exception) {
+        }
+    }
+
+    private fun press(n: AccessibilityNodeInfo) {
+        var c: AccessibilityNodeInfo? = n
+        while (c != null && !c.isClickable) c = c.parent
+        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        val r = Rect()
+        n.getBoundsInScreen(r)
+        tap(r.exactCenterX(), r.exactCenterY())
+    }
+
+    // Last resort: reads every label on the screen and presses the best exit-type button.
+    // Returns what it pressed, or null when it found nothing.
+    fun tapExitButton(): String? {
+        val root = rootInActiveWindow ?: return null
+        val dm = resources.displayMetrics
+        var best: AccessibilityNodeInfo? = null
+        var bestRank = 99
+        var bestLabel = ""
+
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 40) return
+            if (n.isVisibleToUser) {
+                val label = (n.text ?: n.contentDescription)?.toString()?.trim() ?: ""
+                var rank = 99
+                var shown = label
+                if (label.isNotEmpty()) {
+                    rank = PopupCloser.exitRank(label)
+                } else if (n.isClickable) {
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    val lim = dm.widthPixels * 0.15f
+                    val small = r.width() in 1..lim.toInt() && r.height() in 1..lim.toInt()
+                    val corner = r.centerY() < dm.heightPixels * 0.2f &&
+                        (r.centerX() < dm.widthPixels * 0.25f || r.centerX() > dm.widthPixels * 0.75f)
+                    if (small && corner) {
+                        rank = 2
+                        shown = "a corner icon"
+                    }
+                }
+                if (rank < bestRank) {
+                    bestRank = rank
+                    best = n
+                    bestLabel = shown
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                visit(c, depth + 1)
+            }
+        }
+        visit(root, 0)
+        val hit = best ?: return null
+        press(hit)
+        return "'$bestLabel'"
     }
 
     // Looks for a close-type button in the screen's accessibility tree and presses it.

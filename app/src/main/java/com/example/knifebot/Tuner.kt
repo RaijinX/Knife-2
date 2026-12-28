@@ -43,13 +43,22 @@ object Tuner {
         return restartList.items().any { it in t }
     }
 
-    fun onLoss(now: Long, ctx: Context) {
+    // Smart play took over: keep the current settings as the new starting point.
+    fun adoptCurrent() {
+        best = current()
+    }
+
+    fun onLoss(now: Long, ctx: Context, readScore: Int? = null) {
         pauseUntil = now + 2500           // no throws while the game over screen is up
         if (now - lastLoss < 6000) return // the same loss seen again
         lastLoss = now
-        val score = taps
+        val thrown = taps
         taps = 0
-        if (score == 0) return            // nothing was thrown, so it was not a real round
+        if (thrown == 0 && readScore == null) return   // nothing was thrown, so it was not a real round
+        val score = readScore ?: thrown   // the score from the screen, or the number of throws if it could not be read
+        val high = Stats.onScore(score, ctx)
+        val coached = Coach.onRound(score, high, ctx)
+        if (coached || !Settings.tuneOn) { report(); return }
         rounds++
         scores.add(score)
         if (scores.size < roundsPerTrial) { report(); return }

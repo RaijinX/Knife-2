@@ -55,6 +55,12 @@ class MainActivity : Activity() {
 
         col.addView(lockCard())
 
+        col.addView(navItem("\uD83C\uDFC6", "Scores and runs", "Highest score, last scores, run data, interruptions") {
+            startActivity(Intent(this, StatsActivity::class.java))
+        })
+        col.addView(navItem("\uD83E\uDDE0", "Smart play", "Read scores, beat the highest score, last resort exit") {
+            startActivity(Intent(this, SmartActivity::class.java))
+        })
         col.addView(navItem("\u2699", "Settings", "Speed, gaps, popups and overlay size") {
             startActivity(Intent(this, SettingsActivity::class.java))
         })

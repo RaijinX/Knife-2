@@ -11,6 +11,13 @@ object PopupCloser {
     )
     private const val ARROWS_ONLY = ">\u00BB\u203A\u25B6\u25B8\u25BA\u25B7\u23E9\u23ED\u23F5\u279C\u27A4"
     private const val BARS = "|\u2502\u2503\u23F8"
+    private val lastResortWords = setOf(
+        "done", "back", "continue", "ok", "okay", "got it", "resume", "return", "no", "next",
+        "hide", "collapse", "continue playing", "tap to continue", "skip", "close"
+    )
+    private val adClass = Regex(
+        "(?i)(\\.ads?\\.|adactivity|interstitial|reward|applovin|maxad|vungle|ironsource|chartboost|" +
+            "mintegral|inmobi|adcolony|fyber|inneractive|pangle|tapjoy|admob|unityads|fullscreencontent|videoplayer)")
     private val coreWords = setOf("close", "skip", "dismiss", "cancel")
 
     fun isXGlyph(raw: String): Boolean {
@@ -30,6 +37,18 @@ object PopupCloser {
         if (t.contains('\u00BB') || t.contains('\u23E9') || t.contains('\u23ED')) return true
         val bars = t.count { it in BARS || it in "Iil1!" }
         return arrows >= 2 || (arrows == 1 && bars >= 1)
+    }
+
+    // True for the names ad screens usually have, so a new screen inside the game can be told from an ad.
+    fun isAdClass(cls: String) = adClass.containsMatchIn(cls)
+
+    // 0 = the best kind of exit button, 1 = a weaker one, 99 = not an exit button. Used by the last resort.
+    fun exitRank(raw: String): Int {
+        val t = raw.trim().lowercase()
+        if (t.isEmpty() || t.length > 25 || isBlocked(t)) return 99
+        if (isXGlyph(t) || isDoubleArrow(t) || isCloseText(t)) return 0
+        if (t in lastResortWords) return 1
+        return 99
     }
 
     fun isBlocked(raw: String): Boolean {
