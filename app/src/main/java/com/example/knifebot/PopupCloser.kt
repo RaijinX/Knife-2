@@ -9,7 +9,8 @@ object PopupCloser {
         "x", "\u00D7", "\u2715", "\u2716", "\u2717", "\u2718", "\u2573", "\u2A09", "\u2A2F",
         "\u274C", "\u274E", "\u2297", "\u24CD", "\u24E7"
     )
-    private const val ARROWS = ">\u00BB\u203A\u25B6\u25B8\u25BA\u23E9\u23ED\u279C\u27A4|"
+    private const val ARROWS_ONLY = ">\u00BB\u203A\u25B6\u25B8\u25BA\u25B7\u23E9\u23ED\u23F5\u279C\u27A4"
+    private const val BARS = "|\u2502\u2503\u23F8"
     private val coreWords = setOf("close", "skip", "dismiss", "cancel")
 
     fun isXGlyph(raw: String): Boolean {
@@ -17,13 +18,18 @@ object PopupCloser {
         return t in xGlyphs
     }
 
-    // ">>", "> >", "»", "skip >>" parts and similar double arrow buttons
+    // Skip-style arrows in any mix: >>  >|  |>  >>|  |>>  \u00BB  \u25B6\u25B6  \u23ED ...
+    // Text recognition often reads the bar as I, l, 1 or !, so those count as a bar next to an arrow.
     fun isDoubleArrow(raw: String): Boolean {
         val t = raw.replace(" ", "")
         if (t.isEmpty() || t.length > 6) return false
-        if (!t.all { it in ARROWS }) return false
-        val n = t.count { it != '|' }
-        return n >= 2 || t.contains('\u00BB') || t.contains('\u23E9') || t.contains('\u23ED')
+        val arrows = t.count { it in ARROWS_ONLY }
+        if (arrows == 0) return false
+        val ok = t.all { it in ARROWS_ONLY || it in BARS || it in "Iil1!" }
+        if (!ok) return false
+        if (t.contains('\u00BB') || t.contains('\u23E9') || t.contains('\u23ED')) return true
+        val bars = t.count { it in BARS || it in "Iil1!" }
+        return arrows >= 2 || (arrows == 1 && bars >= 1)
     }
 
     fun isBlocked(raw: String): Boolean {
