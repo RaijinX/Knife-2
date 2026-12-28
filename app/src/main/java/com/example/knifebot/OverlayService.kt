@@ -107,7 +107,8 @@ class OverlayService : Service() {
                             lastXScan = now
                             scanXIcon(img)
                         }
-                        if (clear && now > Tuner.pauseUntil && now - lastTap > Settings.cooldownMs) {
+                        val forced = Settings.forceTapSec > 0 && now - lastTap > Settings.forceTapSec * 1000L
+                        if (forced || (clear && now > Tuner.pauseUntil && now - lastTap > Settings.cooldownMs)) {
                             TapService.instance?.tap(Settings.tapX, Settings.tapY)
                             Tuner.onTap()
                             lastTap = now
@@ -307,6 +308,7 @@ class OverlayService : Service() {
         sl("Safety gap", 3, 60, s.gapDeg, " deg") { s.gapDeg = it }
         sl("Lookahead", -45, 45, s.lookaheadDeg, " deg") { s.lookaheadDeg = it }
         sl("Cooldown", 100, 2100, s.cooldownMs, " ms") { s.cooldownMs = it }
+        sl("Force tap after", 0, 30, s.forceTapSec, " sec") { s.forceTapSec = it }
         sw("Close popups", s.popupOn) { s.popupOn = it }
         sw("Auto-tune", s.tuneOn) { s.tuneOn = it }
         sw("Auto restart after game over", s.autoRestart) { s.autoRestart = it }
@@ -385,7 +387,10 @@ class OverlayService : Service() {
             running = !running
             goBtn.text = if (running) "STOP" else "GO"
             goBtn.background = UiKit.rounded(if (running) UiKit.RED else UiKit.GREEN, 10, this)
-            if (running) startLoop()
+            if (running) {
+                lastTap = SystemClock.uptimeMillis()   // the 5 second timer starts when you press GO
+                startLoop()
+            }
         }
 
         menuBtn.setOnClickListener {

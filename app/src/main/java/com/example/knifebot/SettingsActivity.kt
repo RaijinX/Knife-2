@@ -90,6 +90,7 @@ class SettingsActivity : Activity() {
         sl(throwing, "Safety gap", 3, 60, s.gapDeg, " deg") { s.gapDeg = it }
         sl(throwing, "Lookahead", -45, 45, s.lookaheadDeg, " deg") { s.lookaheadDeg = it }
         sl(throwing, "Cooldown after a tap", 100, 2100, s.cooldownMs, " ms") { s.cooldownMs = it }
+        sl(throwing, "Force a tap if none in (0 = off)", 0, 30, s.forceTapSec, " sec") { s.forceTapSec = it }
         sl(throwing, "Check speed (lower is faster)", 10, 200, s.frameMs, " ms") { s.frameMs = it }
         sl(throwing, "Knife brightness", 0, 255, s.brightness, "") { s.brightness = it }
         sw(throwing, "Knives are dark", s.knifeIsDark) { s.knifeIsDark = it }

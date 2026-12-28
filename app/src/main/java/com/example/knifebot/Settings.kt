@@ -45,6 +45,7 @@ object Settings {
     var autoSpeed = true       // measure how fast the target turns
     var flightMs = 0           // time from the tap until the knife reaches the target
     var maxSpeedDps = 0        // fastest turn speed the bot will believe, degrees per second
+    var forceTapSec = 5        // tap anyway after this many seconds without a tap, 0 = off
     var xIconOn = true         // look for drawn X buttons in the screen corners
 
     // popups and auto-tune
@@ -103,6 +104,7 @@ object Settings {
         flightMs = 150
         maxSpeedDps = 900
         xIconOn = true
+        forceTapSec = 5
     }
 
     // The first time, the ring and tap spot are placed to suit this screen.
@@ -153,6 +155,7 @@ object Settings {
         flightMs = sp.getInt("flightMs", flightMs)
         maxSpeedDps = sp.getInt("maxSpeedDps", maxSpeedDps)
         xIconOn = sp.getBoolean("xIconOn", xIconOn)
+        forceTapSec = sp.getInt("forceTapSec", forceTapSec)
         // older saves keep the short word list, so give them the new one once
         if (sp.getInt("ver", 1) < VERSION) closeWords = DEFAULT_CLOSE
         return true
@@ -194,6 +197,7 @@ object Settings {
             .putInt("flightMs", flightMs)
             .putInt("maxSpeedDps", maxSpeedDps)
             .putBoolean("xIconOn", xIconOn)
+            .putInt("forceTapSec", forceTapSec)
             .putInt("ver", VERSION)
             .apply()
     }
