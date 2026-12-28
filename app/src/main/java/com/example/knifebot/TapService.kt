@@ -21,7 +21,24 @@ class TapService : AccessibilityService() {
     @Volatile var currentPkg: String? = null
         private set
 
-    override fun onServiceConnected() { instance = this }
+    // The Ad guard looks at the screen once a second, so it works with no bot running.
+    private val guardTick = object : Runnable {
+        override fun run() {
+            try {
+                AdGuard.onTick(this@TapService, SystemClock.uptimeMillis())
+            } catch (ex: Exception) {
+            }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onServiceConnected() {
+        instance = this
+        AdGuard.init(applicationContext)
+        Settings.load(applicationContext)
+        handler.removeCallbacks(guardTick)
+        handler.postDelayed(guardTick, 1000)
+    }
 
     override fun onUnbind(i: Intent?): Boolean {
         instance = null
@@ -37,7 +54,7 @@ class TapService : AccessibilityService() {
         val pkg = e.packageName?.toString() ?: return
         if (isSystemWindow(pkg)) return
         currentPkg = pkg
-        OverlayService.instance?.onWindowChanged(pkg, e.className?.toString() ?: "")
+        AdGuard.onWindow(pkg, e.className?.toString() ?: "", SystemClock.uptimeMillis())
         val locked = AppLock.lockedPkg ?: return
         if (OverlayService.instance == null && PaintService.instance == null) return   // the lock only works while a bot is running
         if (pkg == locked || isLauncher(pkg)) return  // Home always works, so you can never get stuck
@@ -87,29 +104,75 @@ class TapService : AccessibilityService() {
         }, 250)
     }
 
+    private fun sw() = resources.displayMetrics.widthPixels.toFloat()
+    private fun sh() = resources.displayMetrics.heightPixels.toFloat()
+
     fun tap(x: Float, y: Float) {
-        val p = Path().apply { moveTo(x, y) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0, 30)).build()
-        dispatchGesture(g, null, null)
+        try {
+            val p = Path().apply { moveTo(x.coerceIn(1f, sw() - 1), y.coerceIn(1f, sh() - 1)) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p, 0, 30)).build()
+            dispatchGesture(g, null, null)
+        } catch (ex: Exception) {
+        }
     }
 
     // Drags one finger across the screen. Moves a zoomed picture.
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) {
-        val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0, ms)).build()
-        dispatchGesture(g, null, null)
+        try {
+            val p = Path().apply {
+                moveTo(x1.coerceIn(1f, sw() - 1), y1.coerceIn(1f, sh() - 1))
+                lineTo(x2.coerceIn(1f, sw() - 1), y2.coerceIn(1f, sh() - 1))
+            }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p, 0, ms)).build()
+            dispatchGesture(g, null, null)
+        } catch (ex: Exception) {
+        }
     }
 
     // Two fingers on the same row, moving from one gap to another. A bigger end gap zooms in.
     fun pinch(cx: Float, cy: Float, fromGap: Float, toGap: Float, ms: Long) {
-        val a = Path().apply { moveTo(cx - fromGap / 2, cy); lineTo(cx - toGap / 2, cy) }
-        val b = Path().apply { moveTo(cx + fromGap / 2, cy); lineTo(cx + toGap / 2, cy) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(a, 0, ms))
-            .addStroke(GestureDescription.StrokeDescription(b, 0, ms)).build()
-        dispatchGesture(g, null, null)
+        try {
+            // both fingers must stay on the screen, so shrink the gaps and move the middle if needed
+            val w = sw()
+            val maxGap = w - 40f
+            val big = maxOf(fromGap, toGap)
+            val k = if (big > maxGap) maxGap / big else 1f
+            val from = fromGap * k
+            val to = toGap * k
+            val half = maxOf(from, to) / 2f
+            val x = cx.coerceIn(half + 20f, w - half - 20f)
+            val y = cy.coerceIn(1f, sh() - 1)
+            val a = Path().apply { moveTo(x - from / 2, y); lineTo(x - to / 2, y) }
+            val b = Path().apply { moveTo(x + from / 2, y); lineTo(x + to / 2, y) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(a, 0, ms))
+                .addStroke(GestureDescription.StrokeDescription(b, 0, ms)).build()
+            dispatchGesture(g, null, null)
+        } catch (ex: Exception) {
+        }
+    }
+
+    // Every visible label on screen with its center, for the Ad guard to read countdowns without a screenshot.
+    fun screenTexts(): List<Triple<String, Float, Float>> {
+        val out = ArrayList<Triple<String, Float, Float>>()
+        val root = rootInActiveWindow ?: return out
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 40 || out.size > 200) return
+            val label = (n.text ?: n.contentDescription)?.toString()?.trim()
+            if (!label.isNullOrEmpty() && n.isVisibleToUser) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                out.add(Triple(label, r.exactCenterX(), r.exactCenterY()))
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                visit(c, depth + 1)
+            }
+        }
+        visit(root, 0)
+        return out
     }
 
     fun pressBack() {

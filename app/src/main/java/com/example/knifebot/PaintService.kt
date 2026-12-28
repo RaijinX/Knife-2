@@ -64,6 +64,10 @@ class PaintService : Service() {
     private lateinit var goBtn: Button
     private lateinit var menuBtn: Button
     private lateinit var lockBtn: Button
+    private lateinit var pauseBtn: Button
+    private lateinit var adsBtn: Button
+    private var adsLabel: TextView? = null
+    private var panelMode = 0          // 0 closed, 1 paint menu, 3 ad guard menu
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var started = false
@@ -204,24 +208,10 @@ class PaintService : Service() {
         }
     }
 
-    // A drawn X must be seen twice in the same place before it is tapped, like in the first bot.
+    // The Ad guard decides what to do with a drawn X.
     private fun onXFound(x: Float, y: Float) {
-        if (!running || !Settings.popupOn || !Settings.xIconOn) return
-        val now = SystemClock.uptimeMillis()
-        val near = Math.abs(x - xSeenX) < 40f && Math.abs(y - xSeenY) < 40f
-        val age = now - xSeenAt
-        if (near && age in 300L..4000L) {
-            AdWatch.signal(now)
-            if (!AdWatch.ready(now)) return
-            TapService.instance?.tap(x, y)
-            popups++
-            xSeenAt = 0L
-            xSeenX = -1000f
-            xSeenY = -1000f
-            lastXScan = now + 2000
-        } else if (!near || age > 4000L) {
-            xSeenX = x; xSeenY = y; xSeenAt = now
-        }
+        if (!running) return
+        AdGuard.onX(x, y, SystemClock.uptimeMillis())
     }
 
     private fun key(t: Tok) = (t.x / 24f).toInt() * 10000 + (t.y / 24f).toInt()
@@ -312,39 +302,14 @@ class PaintService : Service() {
                 if (tok.y >= palTop) pal.add(tok) else if (tok.y >= canTop) can.add(tok)
             }
         }
-        // pop-ups first, with the same stopper as the first bot. It waits for the set time and for any countdown.
-        if (Settings.popupOn) {
-            val w = resources.displayMetrics.widthPixels.toFloat()
-            AdWatch.scan(lines, w, h, now)
-            if (svc.hasCloseNode()) {
-                AdWatch.signal(now)
-                if (AdWatch.ready(now)) {
-                    svc.closePopupByNodes()
-                    popups++
-                    nextAt = now + 800
-                    setStatus("Closed a popup")
-                    return
-                }
-            }
-            for (l in lines) {
-                if (PopupCloser.isCloseText(l.first) && now - lastClose > 1200) {
-                    AdWatch.signal(now)
-                    if (AdWatch.ready(now)) {
-                        lastClose = now
-                        svc.tap(l.second, l.third)
-                        popups++
-                        nextAt = now + 800
-                        setStatus("Closed: " + l.first.take(20))
-                        return
-                    }
-                    break
-                }
-            }
-            if (AdWatch.holding(now)) {
-                nextAt = now + 600
-                setStatus(AdWatch.describe(now))
-                return
-            }
+        // everything about ads and pop-ups is the Ad guard's job. While it works, or while you paused, the bot waits.
+        val dmw = resources.displayMetrics
+        AdGuard.onScreen(svc, lines, dmw.widthPixels.toFloat(), dmw.heightPixels.toFloat(), now)
+        if (AdGuard.paused(now)) {
+            nextAt = now + 500
+            val d = AdGuard.describe(now)
+            setStatus(if (d.isEmpty()) "Paused" else d)
+            return
         }
 
         if (pal.isEmpty() && can.isEmpty()) {
@@ -556,7 +521,7 @@ class PaintService : Service() {
 
     private fun sizeViews() {
         val b = dp(Settings.btnDp)
-        for (v in listOf(moveBtn, goBtn, menuBtn, lockBtn)) {
+        for (v in listOf(moveBtn, goBtn, pauseBtn, menuBtn, lockBtn, adsBtn)) {
             val lp = LinearLayout.LayoutParams(b, b)
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             v.layoutParams = lp
@@ -620,11 +585,9 @@ class PaintService : Service() {
         panel.addView(pickHint)
         sw("Pick the next picture by itself", s.autoPick) { s.autoPick = it }
 
-        panel.addView(UiKit.txt(this, "Pop-ups", 16f, UiKit.TEXT, true))
-        sw("Close popups", Settings.popupOn) { Settings.popupOn = it }
-        sw("Look for drawn X buttons", Settings.xIconOn) { Settings.xIconOn = it }
-        sl("Wait before closing an ad", 0, 30, Settings.adWaitSec, " sec") { Settings.adWaitSec = it }
-        sw("Wait for ad countdowns", Settings.adCountdown) { Settings.adCountdown = it }
+        val adHint = UiKit.txt(this, "Ads and pop-ups: use the ADS button.", 13f, PaintUi.MUTED)
+        adHint.setPadding(0, dp(8), 0, 0)
+        panel.addView(adHint)
 
         statusLabel.setPadding(0, dp(10), 0, dp(6))
         panel.addView(statusLabel)
@@ -636,6 +599,32 @@ class PaintService : Service() {
         panel.addView(UiKit.pill(this, "All paint settings...", PaintUi.VIOLET) {
             startActivity(Intent(this, PaintActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
+    }
+
+    // The Ad guard menu: all the ad and pop-up settings.
+    private fun buildAdsPanel() {
+        panel.removeAllViews()
+        panel.addView(UiKit.txt(this, "Ad guard", 16f, UiKit.TEXT, true))
+        adsLabel = UiKit.txt(this, AdGuardUi.status(), 13f, PaintUi.TEAL)
+        adsLabel!!.setPadding(0, dp(4), 0, dp(6))
+        panel.addView(adsLabel)
+        AdGuardUi.controls(this, panel, PaintUi.PINK) { }
+        panel.addView(UiKit.pill(this, "Ad guard screen...", PaintUi.VIOLET) {
+            startActivity(Intent(this, AdGuardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 3) {
+                adsLabel?.text = AdGuardUi.status()
+            }
+            if (::pauseBtn.isInitialized) {
+                pauseBtn.text = if (AdGuard.manualPause) "RESUME" else "PAUSE"
+                pauseBtn.background = UiKit.rounded(if (AdGuard.manualPause) PaintUi.RED else PaintUi.GOLD, 10, this@PaintService)
+            }
+            handler.postDelayed(this, 300)
+        }
     }
 
     private fun buildOverlay() {
@@ -687,12 +676,16 @@ class PaintService : Service() {
         goBtn = smallButton("GO", PaintUi.PINK)
         menuBtn = smallButton("MENU", PaintUi.VIOLET)
         lockBtn = smallButton("LOCK", PaintUi.GREY)
+        pauseBtn = smallButton("PAUSE", PaintUi.GOLD)
+        adsBtn = smallButton("ADS", PaintUi.TEAL)
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.addView(moveBtn)
         row.addView(goBtn)
+        row.addView(pauseBtn)
         row.addView(menuBtn)
         row.addView(lockBtn)
+        row.addView(adsBtn)
 
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
@@ -715,6 +708,13 @@ class PaintService : Service() {
             goBtn.text = if (running) "STOP" else "GO"
             goBtn.background = UiKit.rounded(if (running) PaintUi.RED else PaintUi.PINK, 10, this)
             if (running) {
+                val svc = TapService.instance
+                var pkg: String? = AppLock.lockedPkg
+                if (pkg == null && svc != null) {
+                    val c = svc.currentPkg
+                    if (c != null && !svc.isHome(c)) pkg = c
+                }
+                AdGuard.setGame(pkg)     // the Ad guard watches this game
                 runTaps = 0
                 popups = 0
                 noPaint = 0
@@ -723,17 +723,42 @@ class PaintService : Service() {
                 setStatus("Reading the screen")
                 startLoop()
             } else {
+                AdGuard.setGame(null)
                 PaintSettings.save(this)
             }
         }
 
+        pauseBtn.setOnClickListener {
+            AdGuard.togglePause()
+            pauseBtn.text = if (AdGuard.manualPause) "RESUME" else "PAUSE"
+            Toast.makeText(this, if (AdGuard.manualPause) "Bot paused" else "Bot resumed", Toast.LENGTH_SHORT).show()
+        }
+
         menuBtn.setOnClickListener {
-            val open = scroll.visibility == View.GONE
-            if (open) buildPanel()
+            val open = !(scroll.visibility == View.VISIBLE && panelMode == 1)
+            if (open) {
+                panelMode = 1
+                buildPanel()
+            } else {
+                panelMode = 0
+            }
             scroll.visibility = if (open) View.VISIBLE else View.GONE
             guide.visibility = if (open) View.VISIBLE else View.GONE
             picMarker.visibility = if (open) View.VISIBLE else View.GONE
             if (open) guide.invalidate()
+        }
+
+        adsBtn.setOnClickListener {
+            val open = !(scroll.visibility == View.VISIBLE && panelMode == 3)
+            if (open) {
+                panelMode = 3
+                buildAdsPanel()
+            } else {
+                panelMode = 0
+            }
+            scroll.visibility = if (open) View.VISIBLE else View.GONE
+            guide.visibility = View.GONE
+            picMarker.visibility = View.GONE
         }
 
         lockBtn.setOnClickListener {
@@ -787,6 +812,7 @@ class PaintService : Service() {
         })
 
         wm.addView(root, rootLp)
+        handler.post(ticker)
     }
 
     override fun onDestroy() {

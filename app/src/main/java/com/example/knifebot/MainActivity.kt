@@ -56,6 +56,9 @@ class MainActivity : Activity() {
         col.addView(lockCard())
 
         col.addView(paintCard())
+        col.addView(navItem("\uD83D\uDEE1", "Ad guard", "Closes ads and pop-ups on its own and pauses your bots") {
+            startActivity(Intent(this, AdGuardActivity::class.java))
+        })
         col.addView(navItem("\uD83C\uDFC6", "Scores and runs", "Highest score, last scores, run data, interruptions") {
             startActivity(Intent(this, StatsActivity::class.java))
         })
@@ -244,6 +247,7 @@ class MainActivity : Activity() {
             return
         }
         stopService(Intent(this, PaintService::class.java))   // only one bot can capture the screen
+        stopService(Intent(this, AdGuardService::class.java))
         val mpm = getSystemService(MediaProjectionManager::class.java)
         startActivityForResult(mpm.createScreenCaptureIntent(), 1)
     }

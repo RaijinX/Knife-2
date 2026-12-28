@@ -88,7 +88,10 @@ class OverlayService : Service() {
     private var visionLabel: TextView? = null
     private var smartLabel: TextView? = null
     private lateinit var smartBtn: Button
-    private var panelMode = 0          // 0 closed, 1 settings menu, 2 smart play menu
+    private lateinit var pauseBtn: Button
+    private lateinit var adsBtn: Button
+    private var adsLabel: TextView? = null
+    private var panelMode = 0          // 0 closed, 1 settings menu, 2 smart play menu, 3 ad guard menu
     private var gamePkg: String? = null
     private var intrSince = 0L         // when the current interruption began, 0 = none
     private var intrStep = 0
@@ -117,128 +120,13 @@ class OverlayService : Service() {
             val c = svc.currentPkg
             if (c != null && !svc.isHome(c)) pkg = c
         }
-        gamePkg = pkg
-        intrSince = 0L
-        intrStep = 0
+        AdGuard.setGame(pkg)     // the Ad guard watches this game
         Coach.stageStart(SystemClock.uptimeMillis())
     }
 
     private fun endRun() {
         Stats.endRun(this)
-        intrSince = 0L
-        intrStep = 0
-        gamePkg = null
-    }
-
-    // TapService tells us every time another screen comes to the front.
-    fun onWindowChanged(pkg: String, cls: String) {
-        if (!running) return
-        val svc = TapService.instance ?: return
-        val game = gamePkg
-        if (game == null) {
-            if (!svc.isHome(pkg)) gamePkg = pkg
-            return
-        }
-        if (pkg == game) {
-            if (PopupCloser.isAdClass(cls)) markInterrupted("Ad or offer screen opened", true) else clearInterrupt()
-        } else if (!svc.isHome(pkg)) {
-            markInterrupted("Switched to another app: $pkg", true)
-        }
-    }
-
-    // resolve = true: the game is not on screen, so the bot stops throwing and, as a last resort, presses an exit button.
-    private fun markInterrupted(text: String, resolve: Boolean) {
-        val now = SystemClock.uptimeMillis()
-        if (resolve) {
-            AdWatch.signal(now)
-            if (intrSince != 0L) return
-            intrSince = now
-            intrStep = 0
-            intrNextAt = 0L
-            lastIntrLog = now
-            Stats.onInterrupt(text, this)
-        } else if (now - lastIntrLog > 3000) {
-            lastIntrLog = now
-            Stats.onInterrupt(text, this)
-        }
-    }
-
-    private fun clearInterrupt() {
-        if (intrSince == 0L) return
-        val now = SystemClock.uptimeMillis()
-        val secs = (now - intrSince) / 1000
-        intrSince = 0L
-        intrStep = 0
-        Stats.log("Back in the game after $secs s", this)
-        Coach.stageStart(now)
-    }
-
-    // Reads the whole screen and presses the exit button, whatever it is. Each try goes one step further:
-    // screen reader labels, then the text and drawn X on the picture, then Back, then reopening the game.
-    private fun lastResort(img: Image, now: Long) {
-        intrStep++
-        intrNextAt = now + 2500
-        val svc = TapService.instance
-        when {
-            intrStep <= 3 -> {
-                val label = svc?.tapExitButton()
-                if (label != null) {
-                    Stats.log("Last resort: pressed $label", this)
-                    return
-                }
-                exitDone = false
-                if (!ocrBusy) {
-                    ocrBusy = true
-                    val bmp = toBitmap(img)
-                    recognizer.process(InputImage.fromBitmap(bmp, 0))
-                        .addOnSuccessListener { res ->
-                            var bestRank = 99
-                            var bx = 0f
-                            var by = 0f
-                            var bl = ""
-                            for (block in res.textBlocks) for (line in block.lines) {
-                                val box = line.boundingBox ?: continue
-                                val rk = PopupCloser.exitRank(line.text)
-                                if (rk < bestRank) {
-                                    bestRank = rk
-                                    bx = box.centerX() / scale
-                                    by = box.centerY() / scale
-                                    bl = line.text
-                                }
-                            }
-                            if (bestRank < 99 && !exitDone) {
-                                exitDone = true
-                                TapService.instance?.tap(bx, by)
-                                Stats.log("Last resort: tapped '$bl' on the screen", this@OverlayService)
-                            }
-                            ocrBusy = false
-                        }
-                        .addOnFailureListener { ocrBusy = false }
-                }
-                XFinder.scan(img, scale) { x, y ->
-                    handler.post {
-                        if (!exitDone) {
-                            exitDone = true
-                            TapService.instance?.tap(x, y)
-                            Stats.log("Last resort: tapped a drawn X", this@OverlayService)
-                        }
-                    }
-                }
-            }
-            intrStep == 4 -> {
-                svc?.pressBack()
-                Stats.log("Last resort: pressed Back", this)
-            }
-            intrStep == 5 -> {
-                val g = gamePkg
-                if (g != null) svc?.launch(g)
-                Stats.log("Last resort: reopened the game", this)
-            }
-            else -> {
-                Stats.log("Last resort: gave up, back to throwing", this)
-                clearInterrupt()
-            }
-        }
+        AdGuard.setGame(null)
     }
 
     private fun startLoop() {
@@ -259,13 +147,7 @@ class OverlayService : Service() {
                     val clear = detector.gapIsClear()
                     if (running) {
                         if (detector.consumeStageChange()) Coach.stageStart(now)
-                        if (intrSince != 0L && now - intrSince > Settings.lastResortSec * 1000L) {
-                            if (Settings.lastResortOn) {
-                                if (now >= intrNextAt && !AdWatch.countingDown(now)) lastResort(img, now)
-                            } else {
-                                clearInterrupt()
-                            }
-                        }
+                        if (AdGuard.consumeResumed()) Coach.stageStart(now)
                         if ((Settings.popupOn || watchScreen()) && now - lastPopup > Settings.popupEveryMs) {
                             lastPopup = now
                             scanPopup(img)
@@ -274,7 +156,7 @@ class OverlayService : Service() {
                             lastXScan = now
                             scanXIcon(img)
                         }
-                        val away = intrSince != 0L || AdWatch.holding(now)   // the game is not on screen or an ad is being waited out, so do not throw
+                        val away = AdGuard.paused(now)   // you paused it, or the Ad guard is dealing with an ad: do not throw
                         val forced = !away && Settings.forceTapSec > 0 && now - lastTap > Settings.forceTapSec * 1000L
                         val normal = !away && clear && now >= Coach.holdUntil && now > Tuner.pauseUntil &&
                             now - lastTap > Settings.cooldownMs
@@ -297,29 +179,23 @@ class OverlayService : Service() {
         XFinder.scan(img, scale) { x, y -> handler.post { onXFound(x, y) } }
     }
 
-    // A drawn X must be seen twice in the same place, 0.3 to 4 seconds apart, before we tap it.
+    // The Ad guard decides what to do with a drawn X.
     private fun onXFound(x: Float, y: Float) {
-        if (!running || !Settings.popupOn || !Settings.xIconOn) return
-        val now = SystemClock.uptimeMillis()
-        val near = Math.abs(x - xSeenX) < 40f && Math.abs(y - xSeenY) < 40f
-        val age = now - xSeenAt
-        if (near && age in 300L..4000L) {
-            AdWatch.signal(now)
-            if (!AdWatch.ready(now)) return
-            TapService.instance?.tap(x, y)
-            xSeenAt = 0L
-            xSeenX = -1000f
-            xSeenY = -1000f
-            lastXScan = now + 2000
-        } else if (!near || age > 4000) {
-            xSeenX = x; xSeenY = y; xSeenAt = now
-        }
+        if (!running) return
+        AdGuard.onX(x, y, SystemClock.uptimeMillis())
     }
 
     private val ticker = object : Runnable {
         override fun run() {
             if (::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 2) {
                 smartLabel?.text = smartSummary()
+            }
+            if (::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 3) {
+                adsLabel?.text = AdGuardUi.status()
+            }
+            if (::pauseBtn.isInitialized) {
+                pauseBtn.text = if (AdGuard.manualPause) "RESUME" else "PAUSE"
+                pauseBtn.background = UiKit.rounded(if (AdGuard.manualPause) UiKit.RED else 0xFF8E44AD.toInt(), 10, this@OverlayService)
             }
             if (menuIsOpen()) {
                 ring.invalidate()
@@ -379,21 +255,9 @@ class OverlayService : Service() {
 
     // Reads the screen text: closes popups, spots the game over screen, taps Retry.
     private fun scanPopup(img: Image) {
-        val nodeSvc = TapService.instance
-        if (Settings.popupOn && nodeSvc != null && nodeSvc.hasCloseNode()) {
-            val t = SystemClock.uptimeMillis()
-            AdWatch.signal(t)
-            // the wait: only press it once the time is up and no countdown is running
-            if (AdWatch.ready(t)) {
-                nodeSvc.closePopupByNodes()
-                markInterrupted("Closed a popup (screen reader)", false)
-                return
-            }
-        }
         if (ocrBusy) return
         ocrBusy = true
         val bmp = toBitmap(img)
-        val screenW = resources.displayMetrics.widthPixels
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { res ->
                 val now = SystemClock.uptimeMillis()
@@ -404,44 +268,26 @@ class OverlayService : Service() {
                 var tapped = false
                 val seen = ArrayList<Triple<String, Float, Float>>()
                 for (block in res.textBlocks) for (line in block.lines) {
-                    val lb = line.boundingBox ?: continue
-                    seen.add(Triple(line.text, lb.centerX() / scale, lb.centerY() / scale))
-                }
-                if (Settings.popupOn) {
-                    val dmv = resources.displayMetrics
-                    AdWatch.scan(seen, dmv.widthPixels.toFloat(), dmv.heightPixels.toFloat(), now)
-                }
-                for (block in res.textBlocks) for (line in block.lines) {
                     val box = line.boundingBox ?: continue
                     val cx = box.centerX() / scale
                     val cy = box.centerY() / scale
-                    // a lone X counts anywhere, as long as it is small
-                    val lone = PopupCloser.isXGlyph(line.text) && box.width() / scale < screenW * 0.2f
-                    val closeCand = Settings.popupOn && (PopupCloser.isCloseText(line.text) || lone)
-                    val close = closeCand && adReady(now)
+                    seen.add(Triple(line.text, cx, cy))
                     val again = watchScreen() && Settings.autoRestart && Tuner.isRestart(line.text)
-                    if (!tapped && (close || again)) {
+                    if (!tapped && again && !AdGuard.paused(now)) {
                         TapService.instance?.tap(cx, cy)
                         tapped = true
-                        if (again && !close) {
-                            Stats.onRestart(this@OverlayService)
-                            Coach.stageStart(now)
-                        } else {
-                            markInterrupted("Closed: " + line.text.take(20), false)
-                        }
+                        Stats.onRestart(this@OverlayService)
+                        Coach.stageStart(now)
                     }
                 }
-                val adNote = AdWatch.describe(now)
+                // everything about ads and pop-ups is the Ad guard's job
+                val dm = resources.displayMetrics
+                AdGuard.onScreen(TapService.instance, seen, dm.widthPixels.toFloat(), dm.heightPixels.toFloat(), now)
+                val adNote = AdGuard.describe(now)
                 statusLabel.text = Tuner.status + "\n" + Coach.status + (if (adNote.isEmpty()) "" else "\n" + adNote)
                 ocrBusy = false
             }
             .addOnFailureListener { ocrBusy = false }
-    }
-
-    // An ad or pop-up button was seen: true once the wait and any countdown are over.
-    private fun adReady(now: Long): Boolean {
-        AdWatch.signal(now)
-        return AdWatch.ready(now)
     }
 
     private fun smallButton(label: String, color: Int): Button {
@@ -462,7 +308,7 @@ class OverlayService : Service() {
     // Button size, menu size and opacity, straight from Settings.
     private fun sizeViews() {
         val b = dp(Settings.btnDp)
-        for (v in listOf(moveBtn, goBtn, menuBtn, lockBtn, smartBtn)) {
+        for (v in listOf(moveBtn, goBtn, pauseBtn, menuBtn, lockBtn, smartBtn, adsBtn)) {
             val lp = LinearLayout.LayoutParams(b, b)
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             v.layoutParams = lp
@@ -577,6 +423,19 @@ class OverlayService : Service() {
         })
     }
 
+    // The Ad guard menu: all the ad and pop-up settings.
+    private fun buildAdsPanel() {
+        panel.removeAllViews()
+        panel.addView(UiKit.txt(this, "Ad guard", 16f, UiKit.TEXT, true))
+        adsLabel = UiKit.txt(this, AdGuardUi.status(), 13f, UiKit.GREEN)
+        adsLabel!!.setPadding(0, dp(4), 0, dp(6))
+        panel.addView(adsLabel)
+        AdGuardUi.controls(this, panel, UiKit.GREEN) { }
+        panel.addView(UiKit.pill(this, "Ad guard screen...", UiKit.BLUE) {
+            startActivity(Intent(this, AdGuardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+    }
+
     private fun smartSummary(): String {
         val last = if (Stats.lastScores.isEmpty()) "none yet" else Stats.lastScores.joinToString(", ")
         return "Highest score: " + Stats.highScore + "\nLast 5: " + last + "\n" + Coach.status
@@ -680,13 +539,17 @@ class OverlayService : Service() {
         menuBtn = smallButton("MENU", UiKit.PURPLE)
         lockBtn = smallButton("LOCK", UiKit.GREY)
         smartBtn = smallButton("SMART", 0xFFE67E22.toInt())
+        pauseBtn = smallButton("PAUSE", 0xFF8E44AD.toInt())
+        adsBtn = smallButton("ADS", 0xFF16A085.toInt())
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.addView(moveBtn)
         row.addView(goBtn)
+        row.addView(pauseBtn)
         row.addView(menuBtn)
         row.addView(lockBtn)
         row.addView(smartBtn)
+        row.addView(adsBtn)
 
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
@@ -729,6 +592,25 @@ class OverlayService : Service() {
             scroll.visibility = if (open) View.VISIBLE else View.GONE
             ring.visibility = if (open) View.VISIBLE else View.GONE
             tapMarker.visibility = if (open) View.VISIBLE else View.GONE
+        }
+
+        pauseBtn.setOnClickListener {
+            AdGuard.togglePause()
+            pauseBtn.text = if (AdGuard.manualPause) "RESUME" else "PAUSE"
+            Toast.makeText(this, if (AdGuard.manualPause) "Bot paused" else "Bot resumed", Toast.LENGTH_SHORT).show()
+        }
+
+        adsBtn.setOnClickListener {
+            val open = !(scroll.visibility == View.VISIBLE && panelMode == 3)
+            if (open) {
+                panelMode = 3
+                buildAdsPanel()
+            } else {
+                panelMode = 0
+            }
+            scroll.visibility = if (open) View.VISIBLE else View.GONE
+            ring.visibility = View.GONE
+            tapMarker.visibility = View.GONE
         }
 
         smartBtn.setOnClickListener {

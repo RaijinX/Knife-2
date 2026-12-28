@@ -206,6 +206,7 @@ class PaintActivity : Activity() {
             return
         }
         stopService(Intent(this, OverlayService::class.java))   // only one bot can capture the screen
+        stopService(Intent(this, AdGuardService::class.java))
         val mpm = getSystemService(MediaProjectionManager::class.java)
         startActivityForResult(mpm.createScreenCaptureIntent(), 2)
     }

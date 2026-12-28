@@ -42,7 +42,7 @@ class SettingsActivity : Activity() {
     // 0 = top left, 1 = top right, 2 = bottom left, 3 = bottom right
     private fun place(corner: Int) {
         val dm = resources.displayMetrics
-        val w = dp(Settings.btnDp * 5 + 20)
+        val w = dp(Settings.btnDp * 7 + 20)
         val h = dp(Settings.btnDp + 12)
         val margin = dp(12)
         Settings.overlayX = if (corner % 2 == 0) margin else dm.widthPixels - w - margin

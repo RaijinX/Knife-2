@@ -26,6 +26,9 @@
         <activity android:name=".TutorialActivity" android:exported="false"/>
         <activity android:name=".StatsActivity" android:exported="false"/>
         <activity android:name=".PaintActivity" android:exported="false"/>
+        <activity android:name=".AdGuardActivity" android:exported="false"/>
+        <service android:name=".AdGuardService" android:exported="false"
+            android:foregroundServiceType="mediaProjection"/>
         <service android:name=".PaintService" android:exported="false"
             android:foregroundServiceType="mediaProjection"/>
         <activity android:name=".SmartActivity" android:exported="false"/>
