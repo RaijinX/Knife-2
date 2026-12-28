@@ -609,6 +609,11 @@ class PaintService : Service() {
 
         statusLabel.setPadding(0, dp(10), 0, dp(6))
         panel.addView(statusLabel)
+        panel.addView(UiKit.pill(this, "Save settings", PaintUi.TEAL) {
+            s.save(this)
+            Settings.save(this)
+            Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+        })
         panel.addView(UiKit.pill(this, "All paint settings...", PaintUi.VIOLET) {
             startActivity(Intent(this, PaintActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })

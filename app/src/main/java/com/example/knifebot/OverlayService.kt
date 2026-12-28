@@ -535,6 +535,10 @@ class OverlayService : Service() {
 
         statusLabel.setPadding(0, dp(10), 0, dp(6))
         panel.addView(statusLabel)
+        panel.addView(UiKit.pill(this, "Save settings", UiKit.GREEN) {
+            Settings.save(this)
+            Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+        })
         panel.addView(UiKit.pill(this, "Reset tuning", UiKit.RED) {
             Tuner.reset(this)
             statusLabel.text = Tuner.status
@@ -576,6 +580,10 @@ class OverlayService : Service() {
         sw("Last resort exit button after an interruption", s.lastResortOn) { s.lastResortOn = it }
         sl("Wait before the last resort", 3, 30, s.lastResortSec, " sec") { s.lastResortSec = it }
 
+        panel.addView(UiKit.pill(this, "Save settings", UiKit.GREEN) {
+            Settings.save(this)
+            Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+        })
         panel.addView(UiKit.pill(this, "Clear scores and logs", UiKit.RED) {
             Stats.clear(this)
             Coach.reset(this)

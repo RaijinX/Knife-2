@@ -78,6 +78,10 @@ class SmartActivity : Activity() {
             Coach.reset(this)
         })
 
+        root.addView(UiKit.button(this, "Save settings", UiKit.GREEN) {
+            Settings.save(this)
+            android.widget.Toast.makeText(this, "Settings saved", android.widget.Toast.LENGTH_SHORT).show()
+        })
         root.addView(UiKit.button(this, "Back to home", UiKit.BLUE) { finish() })
     }
 

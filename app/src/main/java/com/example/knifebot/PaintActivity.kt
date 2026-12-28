@@ -134,6 +134,11 @@ class PaintActivity : Activity() {
         })
         root.addView(stats)
 
+        root.addView(UiKit.button(this, "Save settings", PaintUi.TEAL) {
+            PaintSettings.save(this)
+            Settings.save(this)
+            Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+        })
         root.addView(UiKit.button(this, "Back to home", PaintUi.VIOLET) { finish() })
     }
 

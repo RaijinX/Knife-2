@@ -147,6 +147,10 @@ class SettingsActivity : Activity() {
         look.addView(top)
         look.addView(bottom)
 
+        root.addView(UiKit.button(this, "Save settings", UiKit.GREEN) {
+            Settings.save(this)
+            android.widget.Toast.makeText(this, "Settings saved", android.widget.Toast.LENGTH_SHORT).show()
+        })
         root.addView(UiKit.button(this, "Reset everything to defaults", UiKit.RED) { confirmReset() })
         root.addView(UiKit.button(this, "Back to home", UiKit.BLUE) { finish() })
     }
