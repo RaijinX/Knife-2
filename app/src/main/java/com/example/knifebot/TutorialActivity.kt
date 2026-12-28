@@ -59,14 +59,14 @@ class TutorialActivity : Activity() {
 
     private val pages = listOf(
         Page("Welcome",
-            "Knife Bot plays knife throwing games for you.\n\n" +
+            "Cash Bot plays knife throwing games for you.\n\n" +
             "It watches the screen, finds a clear gap in the spinning target, and taps to throw. " +
             "It can also close popups and tune itself as it plays.\n\n" +
             "This tour takes about a minute. You can open it again any time from the home screen."),
         Page("Allow two things",
             "On the home screen, the Setup card has two dots.\n\n" +
             "1. Tap Allow next to Draw over other apps and switch it on.\n" +
-            "2. Tap Turn on next to Accessibility, find Knife Bot in the list, and switch it on.\n\n" +
+            "2. Tap Turn on next to Accessibility, find Cash Bot in the list, and switch it on.\n\n" +
             "Android shows a warning for the second one. The app uses it only to tap the screen for you.\n\n" +
             "Come back to the app. When both dots are green, you are ready."),
         Page("Start the overlay",
@@ -89,7 +89,7 @@ class TutorialActivity : Activity() {
         Page("Press GO",
             "Close the menu by tapping MENU again, then tap GO. The bot starts playing.\n\n" +
             "Tap STOP any time to pause it.\n\n" +
-            "To shut everything down, open Knife Bot and tap Stop bot."),
+            "To shut everything down, open Cash Bot and tap Stop bot."),
         Page("Popups and auto-tune",
             "Close popups taps buttons that say Skip, Close or No thanks. It never taps the words on the blocked list, like Buy or Install.\n\n" +
             "Auto-tune watches for the game over screen and slowly adjusts the safety gap, lookahead and cooldown. It remembers what it learns.\n\n" +

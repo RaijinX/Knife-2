@@ -39,7 +39,7 @@ class TapService : AccessibilityService() {
         currentPkg = pkg
         OverlayService.instance?.onWindowChanged(pkg, e.className?.toString() ?: "")
         val locked = AppLock.lockedPkg ?: return
-        if (OverlayService.instance == null) return   // the lock only works while the bot is running
+        if (OverlayService.instance == null && PaintService.instance == null) return   // the lock only works while a bot is running
         if (pkg == locked || isLauncher(pkg)) return  // Home always works, so you can never get stuck
         returnToLockedApp(locked)
     }
@@ -91,6 +91,24 @@ class TapService : AccessibilityService() {
         val p = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(p, 0, 30)).build()
+        dispatchGesture(g, null, null)
+    }
+
+    // Drags one finger across the screen. Moves a zoomed picture.
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) {
+        val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p, 0, ms)).build()
+        dispatchGesture(g, null, null)
+    }
+
+    // Two fingers on the same row, moving from one gap to another. A bigger end gap zooms in.
+    fun pinch(cx: Float, cy: Float, fromGap: Float, toGap: Float, ms: Long) {
+        val a = Path().apply { moveTo(cx - fromGap / 2, cy); lineTo(cx - toGap / 2, cy) }
+        val b = Path().apply { moveTo(cx + fromGap / 2, cy); lineTo(cx + toGap / 2, cy) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(a, 0, ms))
+            .addStroke(GestureDescription.StrokeDescription(b, 0, ms)).build()
         dispatchGesture(g, null, null)
     }
 

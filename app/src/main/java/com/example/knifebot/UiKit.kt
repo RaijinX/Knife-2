@@ -45,9 +45,9 @@ object UiKit {
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 
-    fun card(c: Context): LinearLayout = LinearLayout(c).apply {
+    fun card(c: Context, fill: Int = CARD): LinearLayout = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(CARD, 16, c)
+        background = rounded(fill, 16, c)
         val p = dp(c, 16)
         setPadding(p, p, p, p)
         layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(c, 12) }
@@ -85,14 +85,14 @@ object UiKit {
 
     fun slider(
         c: Context, parent: LinearLayout, name: String, min: Int, max: Int, initial: Int,
-        suffix: String, onChange: (Int) -> Unit, onDone: () -> Unit
+        suffix: String, onChange: (Int) -> Unit, onDone: () -> Unit, tintColor: Int = GREEN
     ) {
         val label = txt(c, "$name: $initial$suffix", 14f)
         label.setPadding(0, dp(c, 8), 0, 0)
         val bar = SeekBar(c)
         bar.max = max - min
         bar.progress = (initial - min).coerceIn(0, max - min)
-        val tint = ColorStateList.valueOf(GREEN)
+        val tint = ColorStateList.valueOf(tintColor)
         bar.progressTintList = tint
         bar.thumbTintList = tint
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {

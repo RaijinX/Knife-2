@@ -44,8 +44,8 @@ class RingView(c: Context) : View(c) {
 }
 
 // The round blue marker you drag to choose where the bot taps to throw.
-class TapMarker(c: Context) : View(c) {
-    private val fill = Paint().apply { color = 0x663498DB; style = Paint.Style.FILL; isAntiAlias = true }
+class TapMarker(c: Context, tint: Int = 0x663498DB) : View(c) {
+    private val fill = Paint().apply { color = tint; style = Paint.Style.FILL; isAntiAlias = true }
     private val line = Paint().apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f; isAntiAlias = true }
     override fun onDraw(cv: Canvas) {
         val cx = width / 2f; val cy = height / 2f; val r = minOf(cx, cy) - 4f
@@ -334,9 +334,9 @@ class OverlayService : Service() {
         started = true
         instance = this
 
-        val ch = NotificationChannel("kb", "Knife Bot", NotificationManager.IMPORTANCE_LOW)
+        val ch = NotificationChannel("kb", "Cash Bot", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-        val note = Notification.Builder(this, "kb").setContentTitle("Knife Bot running")
+        val note = Notification.Builder(this, "kb").setContentTitle("Cash Bot running")
             .setSmallIcon(android.R.drawable.ic_media_play).build()
         startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 

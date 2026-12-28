@@ -38,7 +38,7 @@ class MainActivity : Activity() {
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(20), dp(48), dp(20), dp(24))
 
-        col.addView(UiKit.txt(this, "Knife Bot", 34f, UiKit.TEXT, true))
+        col.addView(UiKit.txt(this, "Cash Bot", 34f, UiKit.TEXT, true))
         val sub = UiKit.txt(this, "Auto player for knife throwing games", 15f, UiKit.MUTED)
         sub.setPadding(0, 0, 0, dp(20))
         col.addView(sub)
@@ -50,11 +50,12 @@ class MainActivity : Activity() {
         setup.addView(statusBox)
         col.addView(setup)
 
-        startBtn = UiKit.button(this, "Start bot", UiKit.GREEN) { onStartStop() }
+        startBtn = UiKit.button(this, "Start knife bot", UiKit.GREEN) { onStartStop() }
         col.addView(startBtn)
 
         col.addView(lockCard())
 
+        col.addView(paintCard())
         col.addView(navItem("\uD83C\uDFC6", "Scores and runs", "Highest score, last scores, run data, interruptions") {
             startActivity(Intent(this, StatsActivity::class.java))
         })
@@ -107,7 +108,7 @@ class MainActivity : Activity() {
 
         val running = OverlayService.instance != null
         val ready = overlayOk && accessOk
-        startBtn.text = if (running) "Stop bot" else "Start bot"
+        startBtn.text = if (running) "Stop knife bot" else "Start knife bot"
         startBtn.background = UiKit.rounded(
             if (running) UiKit.RED else if (ready) UiKit.GREEN else UiKit.GREY, 14, this)
         refreshLock()
@@ -152,6 +153,7 @@ class MainActivity : Activity() {
             AppLock.unlock()
             refreshLock()
             OverlayService.instance?.refreshLock()
+            PaintService.instance?.refreshLock()
             return
         }
         if (TapService.instance == null) {
@@ -169,6 +171,7 @@ class MainActivity : Activity() {
                 AppLock.lockTo(apps[which].first)
                 refreshLock()
                 OverlayService.instance?.refreshLock()
+                PaintService.instance?.refreshLock()
                 Toast.makeText(this, "Locked to " + apps[which].second, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -211,6 +214,25 @@ class MainActivity : Activity() {
         return card
     }
 
+    // The Paint bot has its own screen and its own colors.
+    private fun paintCard(): LinearLayout {
+        val card = UiKit.card(this, PaintUi.CARD)
+        card.orientation = LinearLayout.HORIZONTAL
+        card.gravity = Gravity.CENTER_VERTICAL
+        card.isClickable = true
+        card.setOnClickListener { startActivity(Intent(this, PaintActivity::class.java)) }
+        val ic = UiKit.txt(this, "\uD83C\uDFA8", 28f)
+        ic.setPadding(0, 0, dp(16), 0)
+        card.addView(ic)
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        texts.addView(UiKit.txt(this, "Paint bot", 18f, PaintUi.PINK, true))
+        texts.addView(UiKit.txt(this, "Plays color by number games like Happy Color", 13f, PaintUi.MUTED))
+        card.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(UiKit.txt(this, "\u203A", 30f, PaintUi.MUTED))
+        return card
+    }
+
     private fun onStartStop() {
         if (OverlayService.instance != null) {
             stopService(Intent(this, OverlayService::class.java))
@@ -221,6 +243,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Finish the setup steps above first.", Toast.LENGTH_LONG).show()
             return
         }
+        stopService(Intent(this, PaintService::class.java))   // only one bot can capture the screen
         val mpm = getSystemService(MediaProjectionManager::class.java)
         startActivityForResult(mpm.createScreenCaptureIntent(), 1)
     }
