@@ -22,15 +22,23 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
 class RingView(c: Context) : View(c) {
-    private val p = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4f }
+    private val p = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4f; isAntiAlias = true }
     override fun onDraw(cv: Canvas) {
         val s = Settings
         val cx = s.centerX.toFloat(); val cy = s.centerY.toFloat(); val r = s.radius.toFloat()
+        val zw = s.zoneWidth.toFloat()
+        p.strokeWidth = 4f
         p.color = 0xFFFF0000.toInt()
         cv.drawCircle(cx, cy, r, p)
-        p.color = 0xFF00FF00.toInt(); p.strokeWidth = 12f
-        cv.drawArc(RectF(cx - r, cy - r, cx + r, cy + r),
-            90f + s.lookaheadDeg - s.gapDeg, s.gapDeg * 2f, false, p)
+        if (zw > 0f) {
+            p.color = 0xFFFF9800.toInt()
+            cv.drawCircle(cx, cy, r + zw, p)
+            if (r - zw > 0f) cv.drawCircle(cx, cy, r - zw, p)
+        }
+        val mid = s.landDeg + s.lookaheadDeg + Vision.leadDeg
+        p.color = if (Vision.clear) 0x6600FF00 else 0x66FF0000
+        p.strokeWidth = maxOf(12f, 2f * zw)
+        cv.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), mid - s.gapDeg, s.gapDeg * 2f, false, p)
         p.strokeWidth = 4f
     }
 }
@@ -57,6 +65,12 @@ class OverlayService : Service() {
     private var lastTap = 0L
     private var lastPopup = 0L
     private var ocrBusy = false
+    private var loopOn = false
+    private var lastXScan = 0L
+    private var xSeenAt = 0L
+    private var xSeenX = -1000f
+    private var xSeenY = -1000f
+    private var visionLabel: TextView? = null
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
@@ -66,24 +80,76 @@ class OverlayService : Service() {
 
     private fun dp(v: Int) = UiKit.dp(this, v)
 
+    private fun menuIsOpen() = ::scroll.isInitialized && scroll.visibility == View.VISIBLE
+
+    private fun startLoop() {
+        if (loopOn) return
+        loopOn = true
+        handler.post(loop)
+    }
+
+    // Runs while the bot is on, and also while the menu is open so the live readout works.
     private val loop = object : Runnable {
         override fun run() {
-            if (!running) return
+            if (!running && !menuIsOpen()) { loopOn = false; return }
             val now = SystemClock.uptimeMillis()
             val img = reader?.acquireLatestImage()
             if (img != null) {
-                if ((Settings.popupOn || Settings.tuneOn) && now - lastPopup > Settings.popupEveryMs) {
-                    lastPopup = now
-                    scanPopup(img)
+                try {
+                    detector.update(img)
+                    val clear = detector.gapIsClear()
+                    if (running) {
+                        if ((Settings.popupOn || Settings.tuneOn) && now - lastPopup > Settings.popupEveryMs) {
+                            lastPopup = now
+                            scanPopup(img)
+                        }
+                        if (Settings.popupOn && Settings.xIconOn && now - lastXScan > 1200) {
+                            lastXScan = now
+                            scanXIcon(img)
+                        }
+                        if (clear && now > Tuner.pauseUntil && now - lastTap > Settings.cooldownMs) {
+                            TapService.instance?.tap(Settings.tapX, Settings.tapY)
+                            Tuner.onTap()
+                            lastTap = now
+                        }
+                    }
+                } finally {
+                    img.close()
                 }
-                if (now > Tuner.pauseUntil && now - lastTap > Settings.cooldownMs && detector.gapIsClear(img)) {
-                    TapService.instance?.tap(Settings.tapX, Settings.tapY)
-                    Tuner.onTap()
-                    lastTap = now
-                }
-                img.close()
             }
             handler.postDelayed(this, Settings.frameMs.toLong())
+        }
+    }
+
+    private fun scanXIcon(img: Image) {
+        XFinder.scan(img, scale) { x, y -> handler.post { onXFound(x, y) } }
+    }
+
+    // A drawn X must be seen twice in the same place, 0.3 to 4 seconds apart, before we tap it.
+    private fun onXFound(x: Float, y: Float) {
+        if (!running || !Settings.popupOn || !Settings.xIconOn) return
+        val now = SystemClock.uptimeMillis()
+        val near = Math.abs(x - xSeenX) < 40f && Math.abs(y - xSeenY) < 40f
+        val age = now - xSeenAt
+        if (near && age in 300L..4000L) {
+            TapService.instance?.tap(x, y)
+            xSeenAt = 0L
+            xSeenX = -1000f
+            xSeenY = -1000f
+            lastXScan = now + 2000
+        } else if (!near || age > 4000) {
+            xSeenX = x; xSeenY = y; xSeenAt = now
+        }
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (menuIsOpen()) {
+                ring.invalidate()
+                visionLabel?.text = "Speed " + Vision.speedDps.toInt() + " deg/s | Look-ahead " +
+                    Vision.leadDeg.toInt() + " deg | Zone " + (if (Vision.clear) "clear" else "blocked")
+            }
+            handler.postDelayed(this, 250)
         }
     }
 
@@ -138,7 +204,7 @@ class OverlayService : Service() {
         if (ocrBusy) return
         ocrBusy = true
         val bmp = toBitmap(img)
-        val screenH = resources.displayMetrics.heightPixels
+        val screenW = resources.displayMetrics.widthPixels
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { res ->
                 val now = SystemClock.uptimeMillis()
@@ -148,8 +214,8 @@ class OverlayService : Service() {
                     val box = line.boundingBox ?: continue
                     val cx = box.centerX() / scale
                     val cy = box.centerY() / scale
-                    // a lone X only counts near the top of the screen
-                    val lone = PopupCloser.isXGlyph(line.text) && cy < screenH * 0.3f
+                    // a lone X counts anywhere, as long as it is small
+                    val lone = PopupCloser.isXGlyph(line.text) && box.width() / scale < screenW * 0.2f
                     val close = Settings.popupOn && (PopupCloser.isCloseText(line.text) || lone)
                     val again = Settings.tuneOn && Settings.autoRestart && Tuner.isRestart(line.text)
                     if (!tapped && (close || again)) {
@@ -208,6 +274,7 @@ class OverlayService : Service() {
             wm.updateViewLayout(root, rootLp)
         } catch (e: Exception) {
         }
+        detector.resetHistory()
         ring.invalidate()
     }
 
@@ -243,6 +310,17 @@ class OverlayService : Service() {
         sw("Close popups", s.popupOn) { s.popupOn = it }
         sw("Auto-tune", s.tuneOn) { s.tuneOn = it }
         sw("Auto restart after game over", s.autoRestart) { s.autoRestart = it }
+
+        panel.addView(UiKit.txt(this, "Zone and speed", 16f, UiKit.TEXT, true))
+        sw("Match target color", s.colorMode) { s.colorMode = it }
+        sl("Color difference", 10, 200, s.colorTol, "") { s.colorTol = it }
+        sl("Zone width", 0, 80, s.zoneWidth, " px") { s.zoneWidth = it }
+        sl("Landing angle", 0, 359, s.landDeg, " deg") { s.landDeg = it }
+        sw("Measure target speed", s.autoSpeed) { s.autoSpeed = it }
+        sl("Flight time", 0, 600, s.flightMs, " ms") { s.flightMs = it }
+        visionLabel = UiKit.txt(this, "Reading...", 13f, UiKit.GREEN)
+        visionLabel!!.setPadding(0, dp(6), 0, dp(6))
+        panel.addView(visionLabel)
 
         panel.addView(UiKit.txt(this, "Overlay size and place", 16f, UiKit.TEXT, true))
         sl("Button size", 36, 120, s.btnDp, " dp") { s.btnDp = it }
@@ -307,12 +385,12 @@ class OverlayService : Service() {
             running = !running
             goBtn.text = if (running) "STOP" else "GO"
             goBtn.background = UiKit.rounded(if (running) UiKit.RED else UiKit.GREEN, 10, this)
-            if (running) handler.post(loop)
+            if (running) startLoop()
         }
 
         menuBtn.setOnClickListener {
             val open = scroll.visibility == View.GONE
-            if (open) buildPanel()
+            if (open) { buildPanel(); startLoop() }
             scroll.visibility = if (open) View.VISIBLE else View.GONE
             ring.visibility = if (open) View.VISIBLE else View.GONE
         }
@@ -370,6 +448,7 @@ class OverlayService : Service() {
         })
 
         wm.addView(root, rootLp)
+        handler.post(ticker)
     }
 
     override fun onDestroy() {

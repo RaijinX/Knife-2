@@ -19,6 +19,10 @@ class WordList(private val source: () -> String) {
 
 object Settings {
     private const val FILE = "settings"
+    private const val VERSION = 2
+
+    // The words the popup closer taps. Version 2 added skip variants, exit and cancel.
+    const val DEFAULT_CLOSE = "close, close ad, skip, skip ad, skip video, skip all, no thanks, no thank you, not now, maybe later, later, dismiss, exit, cancel, not interested"
 
     // throwing
     var cooldownMs = 0         // wait after a tap while the knife flies
@@ -32,6 +36,16 @@ object Settings {
     var lookaheadDeg = 0       // shifts the check to where the target will be
     var tapX = 0f              // where the throw tap goes
     var tapY = 0f
+
+    // detection zone and target speed
+    var zoneWidth = 0          // how far the zone reaches each side of the ring, in pixels
+    var landDeg = 0            // where the knife lands on the target, 90 = straight down
+    var colorMode = true       // spot knives by how different their color is from the background
+    var colorTol = 0           // how different a color must be to count as an obstacle
+    var autoSpeed = true       // measure how fast the target turns
+    var flightMs = 0           // time from the tap until the knife reaches the target
+    var maxSpeedDps = 0        // fastest turn speed the bot will believe, degrees per second
+    var xIconOn = true         // look for drawn X buttons in the screen corners
 
     // popups and auto-tune
     var popupOn = true
@@ -71,7 +85,7 @@ object Settings {
         popupEveryMs = 1000
         tuneOn = true
         autoRestart = true
-        closeWords = "close, skip, skip ad, no thanks, not now, maybe later, dismiss, later"
+        closeWords = DEFAULT_CLOSE
         blockedWords = "buy, install, purchase, subscribe, download, claim, get, open, upgrade, shop, pay, free"
         overWords = "game over, you lose, you lost, failed, try again"
         restartWords = "retry, try again, play again, restart"
@@ -81,6 +95,14 @@ object Settings {
         alphaPct = 100
         overlayX = 20
         overlayY = 200
+        zoneWidth = 24
+        landDeg = 90
+        colorMode = true
+        colorTol = 70
+        autoSpeed = true
+        flightMs = 150
+        maxSpeedDps = 900
+        xIconOn = true
     }
 
     // The first time, the ring and tap spot are placed to suit this screen.
@@ -123,6 +145,16 @@ object Settings {
         alphaPct = sp.getInt("alphaPct", alphaPct)
         overlayX = sp.getInt("overlayX", overlayX)
         overlayY = sp.getInt("overlayY", overlayY)
+        zoneWidth = sp.getInt("zoneWidth", zoneWidth)
+        landDeg = sp.getInt("landDeg", landDeg)
+        colorMode = sp.getBoolean("colorMode", colorMode)
+        colorTol = sp.getInt("colorTol", colorTol)
+        autoSpeed = sp.getBoolean("autoSpeed", autoSpeed)
+        flightMs = sp.getInt("flightMs", flightMs)
+        maxSpeedDps = sp.getInt("maxSpeedDps", maxSpeedDps)
+        xIconOn = sp.getBoolean("xIconOn", xIconOn)
+        // older saves keep the short word list, so give them the new one once
+        if (sp.getInt("ver", 1) < VERSION) closeWords = DEFAULT_CLOSE
         return true
     }
 
@@ -154,6 +186,15 @@ object Settings {
             .putInt("alphaPct", alphaPct)
             .putInt("overlayX", overlayX)
             .putInt("overlayY", overlayY)
+            .putInt("zoneWidth", zoneWidth)
+            .putInt("landDeg", landDeg)
+            .putBoolean("colorMode", colorMode)
+            .putInt("colorTol", colorTol)
+            .putBoolean("autoSpeed", autoSpeed)
+            .putInt("flightMs", flightMs)
+            .putInt("maxSpeedDps", maxSpeedDps)
+            .putBoolean("xIconOn", xIconOn)
+            .putInt("ver", VERSION)
             .apply()
     }
 

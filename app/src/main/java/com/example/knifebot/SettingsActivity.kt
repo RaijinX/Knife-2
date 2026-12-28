@@ -102,8 +102,19 @@ class SettingsActivity : Activity() {
         sl(area, "Tap X (where you throw)", 0, dm.widthPixels, s.tapX.toInt(), "") { s.tapX = it.toFloat() }
         sl(area, "Tap Y (where you throw)", 0, dm.heightPixels, s.tapY.toInt(), "") { s.tapY = it.toFloat() }
 
+        val zone = section("Zone and speed",
+            "The bot only throws when the landing spot is clear. Anything that is a different color from the target counts as an obstacle, and that includes knives sticking out past the edge.")
+        sw(zone, "Match the target color (otherwise use brightness)", s.colorMode) { s.colorMode = it }
+        sl(zone, "Color difference that counts as an obstacle", 10, 200, s.colorTol, "") { s.colorTol = it }
+        sl(zone, "Zone width (how far in and out from the ring)", 0, 80, s.zoneWidth, " px") { s.zoneWidth = it }
+        sl(zone, "Landing angle (where the knife hits)", 0, 359, s.landDeg, " deg") { s.landDeg = it }
+        sw(zone, "Measure the target speed", s.autoSpeed) { s.autoSpeed = it }
+        sl(zone, "Flight time of the knife", 0, 600, s.flightMs, " ms") { s.flightMs = it }
+        sl(zone, "Fastest speed to believe", 200, 2000, s.maxSpeedDps, " deg/s") { s.maxSpeedDps = it }
+
         val popups = section("Popups", "Closes ads and offers. Separate words with commas.")
         sw(popups, "Close popups", s.popupOn) { s.popupOn = it }
+        sw(popups, "Look for drawn X buttons in the corners", s.xIconOn) { s.xIconOn = it }
         sl(popups, "Popup scan every", 500, 5000, s.popupEveryMs, " ms") { s.popupEveryMs = it }
         words(popups, "Words to tap", s.closeWords) { s.closeWords = it }
         words(popups, "Never tap these words", s.blockedWords) { s.blockedWords = it }

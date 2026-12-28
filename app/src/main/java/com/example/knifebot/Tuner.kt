@@ -9,7 +9,7 @@ object Tuner {
     var taps = 0              // throws in the current round
     var pauseUntil = 0L       // no throws until this time, while the game over screen is up
 
-    private class Params(val gap: Int, val look: Int, val cool: Int)
+    private class Params(val gap: Int, val look: Int, val cool: Int, val fl: Int)
 
     private val roundsPerTrial = 2
     private val overList = WordList { Settings.overWords }
@@ -21,12 +21,13 @@ object Tuner {
     private var rounds = 0
     private var lastLoss = 0L
 
-    private fun current() = Params(Settings.gapDeg, Settings.lookaheadDeg, Settings.cooldownMs)
+    private fun current() = Params(Settings.gapDeg, Settings.lookaheadDeg, Settings.cooldownMs, Settings.flightMs)
 
     private fun setAll(p: Params) {
         Settings.gapDeg = p.gap
         Settings.lookaheadDeg = p.look
         Settings.cooldownMs = p.cool
+        Settings.flightMs = p.fl
     }
 
     fun onTap() { taps++ }
@@ -71,21 +72,24 @@ object Tuner {
     private fun nudge(p: Params): Params {
         val sign = if (Random.nextBoolean()) 1 else -1
         return when (Random.nextInt(3)) {
-            0 -> Params((p.gap + 3 * sign).coerceIn(5, 50), p.look, p.cool)
-            1 -> Params(p.gap, (p.look + 4 * sign).coerceIn(-40, 40), p.cool)
-            else -> Params(p.gap, p.look, (p.cool + 50 * sign).coerceIn(200, 1500))
+            0 -> Params((p.gap + 3 * sign).coerceIn(5, 50), p.look, p.cool, p.fl)
+            1 -> if (Settings.autoSpeed)
+                Params(p.gap, p.look, p.cool, (p.fl + 15 * sign).coerceIn(0, 600))
+            else
+                Params(p.gap, (p.look + 4 * sign).coerceIn(-40, 40), p.cool, p.fl)
+            else -> Params(p.gap, p.look, (p.cool + 50 * sign).coerceIn(200, 1500), p.fl)
         }
     }
 
     private fun report() {
         val b = "%.1f".format(bestAvg)
-        status = "Rounds $rounds | best avg $b | gap ${Settings.gapDeg} look ${Settings.lookaheadDeg} wait ${Settings.cooldownMs}"
+        status = "Rounds $rounds | best avg $b | gap ${Settings.gapDeg} look ${Settings.lookaheadDeg} flight ${Settings.flightMs} wait ${Settings.cooldownMs}"
     }
 
     private fun save(ctx: Context) {
         val b = best ?: return
         ctx.getSharedPreferences("tuner", Context.MODE_PRIVATE).edit()
-            .putInt("gap", b.gap).putInt("look", b.look).putInt("cool", b.cool)
+            .putInt("gap", b.gap).putInt("look", b.look).putInt("cool", b.cool).putInt("fl", b.fl)
             .putFloat("avg", bestAvg.toFloat()).apply()
     }
 
@@ -93,7 +97,8 @@ object Tuner {
         val sp = ctx.getSharedPreferences("tuner", Context.MODE_PRIVATE)
         if (!sp.contains("gap")) return
         setAll(Params(sp.getInt("gap", Settings.gapDeg),
-            sp.getInt("look", Settings.lookaheadDeg), sp.getInt("cool", Settings.cooldownMs)))
+            sp.getInt("look", Settings.lookaheadDeg), sp.getInt("cool", Settings.cooldownMs),
+            sp.getInt("fl", Settings.flightMs)))
         best = current()
         bestAvg = sp.getFloat("avg", -1f).toDouble()
         report()
