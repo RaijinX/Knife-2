@@ -43,6 +43,19 @@ class RingView(c: Context) : View(c) {
     }
 }
 
+// The round blue marker you drag to choose where the bot taps to throw.
+class TapMarker(c: Context) : View(c) {
+    private val fill = Paint().apply { color = 0x663498DB; style = Paint.Style.FILL; isAntiAlias = true }
+    private val line = Paint().apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f; isAntiAlias = true }
+    override fun onDraw(cv: Canvas) {
+        val cx = width / 2f; val cy = height / 2f; val r = minOf(cx, cy) - 4f
+        cv.drawCircle(cx, cy, r, fill)
+        cv.drawCircle(cx, cy, r, line)
+        cv.drawLine(cx - r * 0.5f, cy, cx + r * 0.5f, cy, line)
+        cv.drawLine(cx, cy - r * 0.5f, cx, cy + r * 0.5f, line)
+    }
+}
+
 class OverlayService : Service() {
     companion object {
         var instance: OverlayService? = null
@@ -54,6 +67,8 @@ class OverlayService : Service() {
     private lateinit var scroll: ScrollView
     private lateinit var panel: LinearLayout
     private lateinit var ring: RingView
+    private lateinit var tapMarker: TapMarker
+    private lateinit var tapLp: WindowManager.LayoutParams
     private lateinit var statusLabel: TextView
     private lateinit var moveBtn: Button
     private lateinit var goBtn: Button
@@ -276,7 +291,20 @@ class OverlayService : Service() {
         } catch (e: Exception) {
         }
         detector.resetHistory()
+        placeTapMarker()
         ring.invalidate()
+    }
+
+    // Puts the blue marker on the throw spot.
+    private fun placeTapMarker() {
+        if (!::tapMarker.isInitialized) return
+        val half = dp(28)
+        tapLp.x = Settings.tapX.toInt() - half
+        tapLp.y = Settings.tapY.toInt() - half
+        try {
+            wm.updateViewLayout(tapMarker, tapLp)
+        } catch (e: Exception) {
+        }
     }
 
     // The menu is rebuilt every time it opens, so the sliders show the current values.
@@ -296,6 +324,9 @@ class OverlayService : Service() {
         }
 
         panel.addView(UiKit.txt(this, "Area the bot watches", 16f, UiKit.TEXT, true))
+        val tapHint = UiKit.txt(this, "Drag the blue circle to move the spot the bot taps to throw.", 13f, UiKit.MUTED)
+        tapHint.setPadding(0, 0, 0, dp(6))
+        panel.addView(tapHint)
         sl("Ring X", 0, dm.widthPixels, s.centerX, "") { s.centerX = it }
         sl("Ring Y", 0, dm.heightPixels, s.centerY, "") { s.centerY = it }
         sl("Ring size", 50, 1200, s.radius, "") { s.radius = it }
@@ -354,6 +385,43 @@ class OverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT))
 
+        // the tap spot marker, shown only while the menu is open, and it can be dragged
+        tapMarker = TapMarker(this)
+        tapMarker.visibility = View.GONE
+        val ms = dp(56)
+        tapLp = WindowManager.LayoutParams(ms, ms,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT)
+        tapLp.gravity = Gravity.TOP or Gravity.START
+        wm.addView(tapMarker, tapLp)
+        placeTapMarker()
+        tapMarker.setOnTouchListener(object : View.OnTouchListener {
+            var sx = 0f
+            var sy = 0f
+            var tx = 0f
+            var ty = 0f
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                val dm = resources.displayMetrics
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        sx = Settings.tapX; sy = Settings.tapY; tx = e.rawX; ty = e.rawY
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        Settings.tapX = (sx + e.rawX - tx).coerceIn(0f, dm.widthPixels.toFloat())
+                        Settings.tapY = (sy + e.rawY - ty).coerceIn(0f, dm.heightPixels.toFloat())
+                        placeTapMarker()
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        Settings.save(this@OverlayService)
+                        if (menuIsOpen()) buildPanel()   // so the Tap X and Tap Y sliders show the new spot
+                    }
+                }
+                return true
+            }
+        })
+
         statusLabel = UiKit.txt(this, Tuner.status, 13f, UiKit.GREEN)
 
         moveBtn = smallButton("MOVE", UiKit.BLUE)
@@ -398,6 +466,7 @@ class OverlayService : Service() {
             if (open) { buildPanel(); startLoop() }
             scroll.visibility = if (open) View.VISIBLE else View.GONE
             ring.visibility = if (open) View.VISIBLE else View.GONE
+            tapMarker.visibility = if (open) View.VISIBLE else View.GONE
         }
 
         // LOCK: stay on the app that is open now. Tap again to unlock.
@@ -465,6 +534,7 @@ class OverlayService : Service() {
         display?.release(); reader?.close(); projection?.stop()
         if (::root.isInitialized) wm.removeView(root)
         if (::ring.isInitialized) wm.removeView(ring)
+        if (::tapMarker.isInitialized) wm.removeView(tapMarker)
         super.onDestroy()
     }
 }

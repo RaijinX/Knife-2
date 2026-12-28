@@ -96,7 +96,7 @@ class SettingsActivity : Activity() {
         sw(throwing, "Knives are dark", s.knifeIsDark) { s.knifeIsDark = it }
 
         val area = section("Area the bot watches",
-            "The red ring must run through the knife handles. The easiest way to line it up is the MENU on the overlay while your game is on screen.")
+            "The red ring must run through the knife handles. The easiest way to line it up is the MENU on the overlay while your game is on screen. In the MENU you can also drag the blue circle to move the spot the bot taps.")
         sl(area, "Ring X", 0, dm.widthPixels, s.centerX, "") { s.centerX = it }
         sl(area, "Ring Y", 0, dm.heightPixels, s.centerY, "") { s.centerY = it }
         sl(area, "Ring size", 50, 1200, s.radius, "") { s.radius = it }
