@@ -180,6 +180,12 @@ class TapService : AccessibilityService() {
         return "'$bestLabel'"
     }
 
+    // True when a close-type button is on screen. Does not press it.
+    fun hasCloseNode(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return findClose(root) != null
+    }
+
     // Looks for a close-type button in the screen's accessibility tree and presses it.
     fun closePopupByNodes(): Boolean {
         val root = rootInActiveWindow ?: return false

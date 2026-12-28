@@ -112,6 +112,8 @@ class PaintActivity : Activity() {
         val pop = section("Pop-ups", "The same pop-up stopper as the first bot. The word lists are shared.")
         sw(pop, "Close popups", Settings.popupOn) { Settings.popupOn = it }
         sw(pop, "Look for drawn X buttons in the corners", Settings.xIconOn) { Settings.xIconOn = it }
+        sl(pop, "Wait before closing an ad", 0, 30, Settings.adWaitSec, " sec") { Settings.adWaitSec = it }
+        sw(pop, "Wait for ad countdowns to end", Settings.adCountdown) { Settings.adCountdown = it }
         UiKit.edit(this, pop, "Words to tap", Settings.closeWords) { Settings.closeWords = it; Settings.save(this) }
         UiKit.edit(this, pop, "Never tap these words", Settings.blockedWords) { Settings.blockedWords = it; Settings.save(this) }
 

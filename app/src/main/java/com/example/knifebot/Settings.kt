@@ -48,6 +48,9 @@ object Settings {
     var forceTapSec = 5        // tap anyway after this many seconds without a tap, 0 = off
     var xIconOn = true         // look for drawn X buttons in the screen corners
 
+    var adWaitSec = 5          // wait this long after an ad or pop-up shows up before closing it
+    var adCountdown = true     // also wait until a countdown on the screen is over
+
     // smart play
     var readScoreOn = true     // read the score on the game over screen
     var beatBestOn = true      // change settings by itself when it cannot beat the highest score
@@ -123,6 +126,8 @@ object Settings {
         stageDelayMs = 1500
         lastResortOn = true
         lastResortSec = 8
+        adWaitSec = 5
+        adCountdown = true
     }
 
     // The first time, the ring and tap spot are placed to suit this screen.
@@ -182,6 +187,8 @@ object Settings {
         stageDelayMs = sp.getInt("stageDelayMs", stageDelayMs)
         lastResortOn = sp.getBoolean("lastResortOn", lastResortOn)
         lastResortSec = sp.getInt("lastResortSec", lastResortSec)
+        adWaitSec = sp.getInt("adWaitSec", adWaitSec)
+        adCountdown = sp.getBoolean("adCountdown", adCountdown)
         // older saves keep the short word list, so give them the new one once
         if (sp.getInt("ver", 1) < VERSION) closeWords = DEFAULT_CLOSE
         return true
@@ -232,6 +239,8 @@ object Settings {
             .putInt("stageDelayMs", stageDelayMs)
             .putBoolean("lastResortOn", lastResortOn)
             .putInt("lastResortSec", lastResortSec)
+            .putInt("adWaitSec", adWaitSec)
+            .putBoolean("adCountdown", adCountdown)
             .putInt("ver", VERSION)
             .apply()
     }

@@ -211,6 +211,8 @@ class PaintService : Service() {
         val near = Math.abs(x - xSeenX) < 40f && Math.abs(y - xSeenY) < 40f
         val age = now - xSeenAt
         if (near && age in 300L..4000L) {
+            AdWatch.signal(now)
+            if (!AdWatch.ready(now)) return
             TapService.instance?.tap(x, y)
             popups++
             xSeenAt = 0L
@@ -293,13 +295,6 @@ class PaintService : Service() {
             nextAt = now + 1000
             return
         }
-        // pop-ups first, with the same stopper as the first bot
-        if (Settings.popupOn && svc.closePopupByNodes()) {
-            popups++
-            nextAt = now + 800
-            setStatus("Closed a popup")
-            return
-        }
         val h = resources.displayMetrics.heightPixels.toFloat()
         val palTop = h * PaintSettings.palettePct / 100f
         val canTop = h * PaintSettings.canvasPct / 100f
@@ -317,16 +312,38 @@ class PaintService : Service() {
                 if (tok.y >= palTop) pal.add(tok) else if (tok.y >= canTop) can.add(tok)
             }
         }
+        // pop-ups first, with the same stopper as the first bot. It waits for the set time and for any countdown.
         if (Settings.popupOn) {
-            for (l in lines) {
-                if (PopupCloser.isCloseText(l.first) && now - lastClose > 1200) {
-                    lastClose = now
-                    svc.tap(l.second, l.third)
+            val w = resources.displayMetrics.widthPixels.toFloat()
+            AdWatch.scan(lines, w, h, now)
+            if (svc.hasCloseNode()) {
+                AdWatch.signal(now)
+                if (AdWatch.ready(now)) {
+                    svc.closePopupByNodes()
                     popups++
                     nextAt = now + 800
-                    setStatus("Closed: " + l.first.take(20))
+                    setStatus("Closed a popup")
                     return
                 }
+            }
+            for (l in lines) {
+                if (PopupCloser.isCloseText(l.first) && now - lastClose > 1200) {
+                    AdWatch.signal(now)
+                    if (AdWatch.ready(now)) {
+                        lastClose = now
+                        svc.tap(l.second, l.third)
+                        popups++
+                        nextAt = now + 800
+                        setStatus("Closed: " + l.first.take(20))
+                        return
+                    }
+                    break
+                }
+            }
+            if (AdWatch.holding(now)) {
+                nextAt = now + 600
+                setStatus(AdWatch.describe(now))
+                return
             }
         }
 
@@ -572,7 +589,7 @@ class PaintService : Service() {
 
         fun sl(name: String, min: Int, max: Int, v: Int, suffix: String, set: (Int) -> Unit) {
             UiKit.slider(this, panel, name, min, max, v, suffix,
-                { set(it); guide.invalidate() }, { s.save(this) }, PaintUi.PINK)
+                { set(it); guide.invalidate() }, { s.save(this); Settings.save(this) }, PaintUi.PINK)
         }
 
         fun sw(label: String, on: Boolean, set: (Boolean) -> Unit) {
@@ -606,6 +623,8 @@ class PaintService : Service() {
         panel.addView(UiKit.txt(this, "Pop-ups", 16f, UiKit.TEXT, true))
         sw("Close popups", Settings.popupOn) { Settings.popupOn = it }
         sw("Look for drawn X buttons", Settings.xIconOn) { Settings.xIconOn = it }
+        sl("Wait before closing an ad", 0, 30, Settings.adWaitSec, " sec") { Settings.adWaitSec = it }
+        sw("Wait for ad countdowns", Settings.adCountdown) { Settings.adCountdown = it }
 
         statusLabel.setPadding(0, dp(10), 0, dp(6))
         panel.addView(statusLabel)

@@ -150,6 +150,7 @@ class OverlayService : Service() {
     private fun markInterrupted(text: String, resolve: Boolean) {
         val now = SystemClock.uptimeMillis()
         if (resolve) {
+            AdWatch.signal(now)
             if (intrSince != 0L) return
             intrSince = now
             intrStep = 0
@@ -260,7 +261,7 @@ class OverlayService : Service() {
                         if (detector.consumeStageChange()) Coach.stageStart(now)
                         if (intrSince != 0L && now - intrSince > Settings.lastResortSec * 1000L) {
                             if (Settings.lastResortOn) {
-                                if (now >= intrNextAt) lastResort(img, now)
+                                if (now >= intrNextAt && !AdWatch.countingDown(now)) lastResort(img, now)
                             } else {
                                 clearInterrupt()
                             }
@@ -273,7 +274,7 @@ class OverlayService : Service() {
                             lastXScan = now
                             scanXIcon(img)
                         }
-                        val away = intrSince != 0L   // the game is not on screen, so do not throw
+                        val away = intrSince != 0L || AdWatch.holding(now)   // the game is not on screen or an ad is being waited out, so do not throw
                         val forced = !away && Settings.forceTapSec > 0 && now - lastTap > Settings.forceTapSec * 1000L
                         val normal = !away && clear && now >= Coach.holdUntil && now > Tuner.pauseUntil &&
                             now - lastTap > Settings.cooldownMs
@@ -303,6 +304,8 @@ class OverlayService : Service() {
         val near = Math.abs(x - xSeenX) < 40f && Math.abs(y - xSeenY) < 40f
         val age = now - xSeenAt
         if (near && age in 300L..4000L) {
+            AdWatch.signal(now)
+            if (!AdWatch.ready(now)) return
             TapService.instance?.tap(x, y)
             xSeenAt = 0L
             xSeenX = -1000f
@@ -376,9 +379,16 @@ class OverlayService : Service() {
 
     // Reads the screen text: closes popups, spots the game over screen, taps Retry.
     private fun scanPopup(img: Image) {
-        if (Settings.popupOn && TapService.instance?.closePopupByNodes() == true) {
-            markInterrupted("Closed a popup (screen reader)", false)
-            return
+        val nodeSvc = TapService.instance
+        if (Settings.popupOn && nodeSvc != null && nodeSvc.hasCloseNode()) {
+            val t = SystemClock.uptimeMillis()
+            AdWatch.signal(t)
+            // the wait: only press it once the time is up and no countdown is running
+            if (AdWatch.ready(t)) {
+                nodeSvc.closePopupByNodes()
+                markInterrupted("Closed a popup (screen reader)", false)
+                return
+            }
         }
         if (ocrBusy) return
         ocrBusy = true
@@ -392,13 +402,23 @@ class OverlayService : Service() {
                     Tuner.onLoss(now, this@OverlayService, read)
                 }
                 var tapped = false
+                val seen = ArrayList<Triple<String, Float, Float>>()
+                for (block in res.textBlocks) for (line in block.lines) {
+                    val lb = line.boundingBox ?: continue
+                    seen.add(Triple(line.text, lb.centerX() / scale, lb.centerY() / scale))
+                }
+                if (Settings.popupOn) {
+                    val dmv = resources.displayMetrics
+                    AdWatch.scan(seen, dmv.widthPixels.toFloat(), dmv.heightPixels.toFloat(), now)
+                }
                 for (block in res.textBlocks) for (line in block.lines) {
                     val box = line.boundingBox ?: continue
                     val cx = box.centerX() / scale
                     val cy = box.centerY() / scale
                     // a lone X counts anywhere, as long as it is small
                     val lone = PopupCloser.isXGlyph(line.text) && box.width() / scale < screenW * 0.2f
-                    val close = Settings.popupOn && (PopupCloser.isCloseText(line.text) || lone)
+                    val closeCand = Settings.popupOn && (PopupCloser.isCloseText(line.text) || lone)
+                    val close = closeCand && adReady(now)
                     val again = watchScreen() && Settings.autoRestart && Tuner.isRestart(line.text)
                     if (!tapped && (close || again)) {
                         TapService.instance?.tap(cx, cy)
@@ -411,10 +431,17 @@ class OverlayService : Service() {
                         }
                     }
                 }
-                statusLabel.text = Tuner.status + "\n" + Coach.status
+                val adNote = AdWatch.describe(now)
+                statusLabel.text = Tuner.status + "\n" + Coach.status + (if (adNote.isEmpty()) "" else "\n" + adNote)
                 ocrBusy = false
             }
             .addOnFailureListener { ocrBusy = false }
+    }
+
+    // An ad or pop-up button was seen: true once the wait and any countdown are over.
+    private fun adReady(now: Long): Boolean {
+        AdWatch.signal(now)
+        return AdWatch.ready(now)
     }
 
     private fun smallButton(label: String, color: Int): Button {
@@ -513,6 +540,8 @@ class OverlayService : Service() {
         sl("Cooldown", 100, 2100, s.cooldownMs, " ms") { s.cooldownMs = it }
         sl("Force tap after", 0, 30, s.forceTapSec, " sec") { s.forceTapSec = it }
         sw("Close popups", s.popupOn) { s.popupOn = it }
+        sl("Wait before closing an ad", 0, 30, s.adWaitSec, " sec") { s.adWaitSec = it }
+        sw("Wait for ad countdowns", s.adCountdown) { s.adCountdown = it }
         sw("Auto-tune", s.tuneOn) { s.tuneOn = it }
         sw("Auto restart after game over", s.autoRestart) { s.autoRestart = it }
 

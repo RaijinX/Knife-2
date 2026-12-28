@@ -116,6 +116,8 @@ class SettingsActivity : Activity() {
         val popups = section("Popups", "Closes ads and offers. Separate words with commas.")
         sw(popups, "Close popups", s.popupOn) { s.popupOn = it }
         sw(popups, "Look for drawn X buttons in the corners", s.xIconOn) { s.xIconOn = it }
+        sl(popups, "Wait before closing an ad", 0, 30, s.adWaitSec, " sec") { s.adWaitSec = it }
+        sw(popups, "Wait for ad countdowns to end", s.adCountdown) { s.adCountdown = it }
         sl(popups, "Popup scan every", 500, 5000, s.popupEveryMs, " ms") { s.popupEveryMs = it }
         words(popups, "Words to tap", s.closeWords) { s.closeWords = it }
         words(popups, "Never tap these words", s.blockedWords) { s.blockedWords = it }
