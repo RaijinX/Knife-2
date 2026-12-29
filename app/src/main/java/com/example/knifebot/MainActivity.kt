@@ -28,13 +28,6 @@ class MainActivity : Activity() {
         window.statusBarColor = UiKit.BG
         window.navigationBarColor = UiKit.BG
 
-        // first time only: show the tutorial
-        val sp = getSharedPreferences("app", MODE_PRIVATE)
-        if (!sp.getBoolean("seen_tutorial", false)) {
-            sp.edit().putBoolean("seen_tutorial", true).apply()
-            startActivity(Intent(this, TutorialActivity::class.java))
-        }
-
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(20), dp(48), dp(20), dp(24))
@@ -43,7 +36,7 @@ class MainActivity : Activity() {
         hero.orientation = LinearLayout.VERTICAL
         hero.background = UiKit.gradient(this, 0xFFFFC233.toInt(), 0xFFFF7A18.toInt(), 26)
         hero.setPadding(dp(22), dp(22), dp(22), dp(20))
-        hero.addView(UiKit.txt(this, "Cash Bot", 34f, 0xFF2A1500.toInt(), true))
+        hero.addView(UiKit.txt(this, "Fly Cash", 34f, 0xFF2A1500.toInt(), true))
         hero.addView(UiKit.txt(this, "Knife bot, Paint bot and an Ad guard that works on its own", 14f, 0xFF4A2A00.toInt()))
         chips = UiKit.txt(this, "", 13f, 0xFF2A1500.toInt(), true)
         chips.setPadding(0, dp(12), 0, 0)

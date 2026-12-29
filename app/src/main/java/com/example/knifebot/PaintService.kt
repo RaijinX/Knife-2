@@ -143,7 +143,7 @@ class PaintService : Service() {
         started = true
         instance = this
 
-        val ch = NotificationChannel("paint", "Cash Bot Paint", NotificationManager.IMPORTANCE_LOW)
+        val ch = NotificationChannel("paint", "Fly Cash Paint", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         val note = Notification.Builder(this, "paint").setContentTitle("Paint bot running")
             .setSmallIcon(android.R.drawable.ic_media_play).build()

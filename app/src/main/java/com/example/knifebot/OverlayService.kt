@@ -218,9 +218,9 @@ class OverlayService : Service() {
         started = true
         instance = this
 
-        val ch = NotificationChannel("kb", "Cash Bot", NotificationManager.IMPORTANCE_LOW)
+        val ch = NotificationChannel("kb", "Fly Cash", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-        val note = Notification.Builder(this, "kb").setContentTitle("Cash Bot running")
+        val note = Notification.Builder(this, "kb").setContentTitle("Fly Cash running")
             .setSmallIcon(android.R.drawable.ic_media_play).build()
         startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
