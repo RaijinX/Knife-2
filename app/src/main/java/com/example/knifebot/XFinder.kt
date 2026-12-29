@@ -68,7 +68,7 @@ object XFinder {
         for (b in boxes) grab(b, cornerSizes)
         for (b in zoneBoxes) {
             val side = minOf(b[2], b[3])
-            grab(b, intArrayOf(0.3f, 0.42f, 0.55f, 0.7f, 0.85f).map { (it * side).toInt().coerceAtLeast(10) }.toIntArray())
+            grab(b, floatArrayOf(0.3f, 0.42f, 0.55f, 0.7f, 0.85f).map { (it * side).toInt().coerceAtLeast(10) }.toIntArray())
         }
         if (regions.isEmpty()) return
 
