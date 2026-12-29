@@ -96,10 +96,11 @@ class PaintActivity : Activity() {
         sl(speed, "Regions per read", 1, 40, s.maxTaps, "") { s.maxTaps = it }
 
         val zoom = section("Colors and zoom",
-            "The bot takes the color circles one by one, left to right. For each color it taps the circle first, then looks for that number on the whole picture and then in each of 8 zoomed-in sections, tapping every match. It scrolls the color list when the next circle is off screen. At the end it checks the whole picture again.")
+            "The bot takes the color circles one by one, left to right. For each color it taps the circle first. The game then lights up the regions that take that color with a gray checkerboard, and the bot taps those (and any printed number like it), first on the whole picture, then zoomed into the sections where it saw something. It scrolls the color list when the next circle is off screen. At the end it sweeps every section for numbers that are still printed and paints those colors again.")
         sw(zoom, "Zoom in and out to find numbers", s.zoomSections) { s.zoomSections = it }
         sl(zoom, "Zoom steps", 1, 2, s.zoomSteps, "") { s.zoomSteps = it }
         sl(zoom, "Clear checks before moving on", 1, 4, s.checkMax, "") { s.checkMax = it }
+        sw(zoom, "Zoom into every section for every color (slow)", s.fullTour) { s.fullTour = it }
         sw(zoom, "Read small numbers sharper (slower)", s.sharpRead) { s.sharpRead = it }
         sw(zoom, "Show a dot on every number it reads", s.showReads) { s.showReads = it }
         sl(zoom, "Color list scroll distance", 20, 80, s.palScrollPct, " %") { s.palScrollPct = it }

@@ -45,9 +45,22 @@ object UiKit {
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 
+    // A rounded box with a thin light edge, the look of every card.
+    fun outlined(fill: Int, radiusDp: Int, c: Context): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(c, radiusDp).toFloat()
+            setStroke(dp(c, 1), 0x22FFFFFF)
+        }
+
+    fun gradient(c: Context, from: Int, to: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(from, to)).apply {
+            cornerRadius = dp(c, radiusDp).toFloat()
+        }
+
     fun card(c: Context, fill: Int = CARD): LinearLayout = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(fill, 16, c)
+        background = outlined(fill, 20, c)
         val p = dp(c, 16)
         setPadding(p, p, p, p)
         layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(c, 12) }
@@ -59,7 +72,7 @@ object UiKit {
             isAllCaps = false
             textSize = size
             setTextColor(Color.WHITE)
-            background = rounded(color, 14, c)
+            background = rounded(color, 16, c)
             stateListAnimator = null
             setPadding(dp(c, 16), dp(c, padV), dp(c, 16), dp(c, padV))
         }

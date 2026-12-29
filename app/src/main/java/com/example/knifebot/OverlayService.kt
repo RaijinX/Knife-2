@@ -70,12 +70,16 @@ class OverlayService : Service() {
     private lateinit var tapMarker: TapMarker
     private lateinit var tapLp: WindowManager.LayoutParams
     private lateinit var statusLabel: TextView
+    private lateinit var foldBtn: Button
+    private lateinit var rowView: LinearLayout
     private lateinit var moveBtn: Button
     private lateinit var goBtn: Button
     private lateinit var menuBtn: Button
     private lateinit var lockBtn: Button
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
+    private var lastStageKey = ""
+    private var lastClaim = 0L
     private var started = false
     private var lastTap = 0L
     private var lastPopup = 0L
@@ -193,6 +197,7 @@ class OverlayService : Service() {
             if (::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 3) {
                 adsLabel?.text = AdGuardUi.status()
             }
+            refreshFoldColor()
             if (::pauseBtn.isInitialized) {
                 pauseBtn.text = if (AdGuard.manualPause) "RESUME" else "PAUSE"
                 pauseBtn.background = UiKit.rounded(if (AdGuard.manualPause) UiKit.RED else 0xFF8E44AD.toInt(), 10, this@OverlayService)
@@ -266,11 +271,28 @@ class OverlayService : Service() {
                     Tuner.onLoss(now, this@OverlayService, read)
                 }
                 var tapped = false
+                // a new stage or boss: give the bot time to read the new target
+                val stageNow = Regex("(?i)stage\\s*(\\d+)").find(res.text)?.groupValues?.get(1)
+                val boss = res.text.contains("BOSS BATTLE", true)
+                val stageKey = (stageNow ?: "") + (if (boss) "B" else "")
+                if (stageKey.isNotEmpty() && stageKey != lastStageKey) {
+                    if (lastStageKey.isNotEmpty()) Coach.stageStart(now)
+                    lastStageKey = stageKey
+                }
                 val seen = AdGuard.readLines(res, scale)
                 for (block in res.textBlocks) for (line in block.lines) {
                     val box = line.boundingBox ?: continue
                     val cx = box.centerX() / scale
                     val cy = box.centerY() / scale
+                    // the reward screen: tap Claim (never "Watch for X2", that is an ad)
+                    if (!tapped && Settings.claimOn && !AdGuard.paused(now) && now - lastClaim > 2500 &&
+                        line.text.trim().equals("claim", true) &&
+                        (res.text.contains("reward", true) || res.text.contains("congratulations", true))) {
+                        TapService.instance?.tap(cx, cy)
+                        lastClaim = now
+                        tapped = true
+                        continue
+                    }
                     val again = watchScreen() && Settings.autoRestart && Tuner.isRestart(line.text)
                     if (!tapped && again && !AdGuard.paused(now)) {
                         TapService.instance?.tap(cx, cy)
@@ -307,7 +329,7 @@ class OverlayService : Service() {
     // Button size, menu size and opacity, straight from Settings.
     private fun sizeViews() {
         val b = dp(Settings.btnDp)
-        for (v in listOf(moveBtn, goBtn, pauseBtn, menuBtn, lockBtn, smartBtn, adsBtn)) {
+        for (v in listOf(foldBtn, moveBtn, goBtn, pauseBtn, menuBtn, lockBtn, smartBtn, adsBtn)) {
             val lp = LinearLayout.LayoutParams(b, b)
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             v.layoutParams = lp
@@ -533,6 +555,7 @@ class OverlayService : Service() {
 
         statusLabel = UiKit.txt(this, Tuner.status, 13f, UiKit.GREEN)
 
+        foldBtn = smallButton("\u2013", UiKit.GREY)
         moveBtn = smallButton("MOVE", UiKit.BLUE)
         goBtn = smallButton("GO", UiKit.GREEN)
         menuBtn = smallButton("MENU", UiKit.PURPLE)
@@ -542,6 +565,8 @@ class OverlayService : Service() {
         adsBtn = smallButton("ADS", 0xFF16A085.toInt())
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
+        rowView = row
+        row.addView(foldBtn)
         row.addView(moveBtn)
         row.addView(goBtn)
         row.addView(pauseBtn)
@@ -560,7 +585,7 @@ class OverlayService : Service() {
 
         root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.background = UiKit.rounded(0xDD10141B.toInt(), 14, this)
+        root.background = UiKit.outlined(0xE610141B.toInt(), 18, this)
         root.setPadding(dp(4), dp(4), dp(4), dp(4))
         root.addView(row)
         root.addView(scroll)
@@ -677,8 +702,38 @@ class OverlayService : Service() {
             }
         })
 
+        OverlayFold.wire(this, foldBtn, root, rootLp, wm, {
+            Settings.folded = !Settings.folded
+            Settings.save(this)
+            applyFold()
+        }, {
+            Settings.overlayX = rootLp.x
+            Settings.overlayY = rootLp.y
+            Settings.save(this)
+        })
         wm.addView(root, rootLp)
+        applyFold()
         handler.post(ticker)
+    }
+
+    // Folded: only one small button is left on the screen. Tap it to open the bar again.
+    private fun applyFold() {
+        val f = Settings.folded
+        OverlayFold.apply(rowView, foldBtn, f)
+        foldBtn.text = if (f) "+" else "\u2013"
+        if (f) {
+            panelMode = 0
+            scroll.visibility = View.GONE
+            ring.visibility = View.GONE
+            tapMarker.visibility = View.GONE
+        }
+        refreshFoldColor()
+    }
+
+    private fun refreshFoldColor() {
+        if (!::foldBtn.isInitialized) return
+        val c = if (AdGuard.manualPause) 0xFF8E44AD.toInt() else if (running) UiKit.GREEN else UiKit.GREY
+        foldBtn.background = UiKit.rounded(c, 10, this)
     }
 
     override fun onDestroy() {

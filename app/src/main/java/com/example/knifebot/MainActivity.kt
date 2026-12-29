@@ -19,6 +19,7 @@ class MainActivity : Activity() {
     private lateinit var startBtn: Button
     private lateinit var lockSub: TextView
     private lateinit var lockState: TextView
+    private lateinit var chips: TextView
 
     private fun dp(v: Int) = UiKit.dp(this, v)
 
@@ -38,10 +39,17 @@ class MainActivity : Activity() {
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(20), dp(48), dp(20), dp(24))
 
-        col.addView(UiKit.txt(this, "Cash Bot", 34f, UiKit.TEXT, true))
-        val sub = UiKit.txt(this, "Auto player for knife throwing games", 15f, UiKit.MUTED)
-        sub.setPadding(0, 0, 0, dp(20))
-        col.addView(sub)
+        val hero = LinearLayout(this)
+        hero.orientation = LinearLayout.VERTICAL
+        hero.background = UiKit.gradient(this, 0xFFFFC233.toInt(), 0xFFFF7A18.toInt(), 26)
+        hero.setPadding(dp(22), dp(22), dp(22), dp(20))
+        hero.addView(UiKit.txt(this, "Cash Bot", 34f, 0xFF2A1500.toInt(), true))
+        hero.addView(UiKit.txt(this, "Knife bot, Paint bot and an Ad guard that works on its own", 14f, 0xFF4A2A00.toInt()))
+        chips = UiKit.txt(this, "", 13f, 0xFF2A1500.toInt(), true)
+        chips.setPadding(0, dp(12), 0, 0)
+        hero.addView(chips)
+        col.addView(hero, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16) })
 
         val setup = UiKit.card(this)
         setup.addView(UiKit.txt(this, "Setup", 18f, UiKit.TEXT, true))
@@ -111,6 +119,9 @@ class MainActivity : Activity() {
 
         val running = OverlayService.instance != null
         val ready = overlayOk && accessOk
+        fun st(on: Boolean) = if (on) "on" else "off"
+        chips.text = "Knife bot " + st(running) + "   \u2022   Paint bot " + st(PaintService.instance != null) +
+            "   \u2022   Ad guard " + st(Settings.popupOn && accessOk)
         startBtn.text = if (running) "Stop knife bot" else "Start knife bot"
         startBtn.background = UiKit.rounded(
             if (running) UiKit.RED else if (ready) UiKit.GREEN else UiKit.GREY, 14, this)

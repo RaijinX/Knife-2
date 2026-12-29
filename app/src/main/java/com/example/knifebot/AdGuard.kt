@@ -23,6 +23,7 @@ object AdGuard {
     private var pendingHow: String? = null     // the last tap, waiting to see if the ad went away
     private var awayWindow = false             // an ad screen or another app is in front
     private var awayApp = false                // it is another app, not an ad screen
+    private var awayTries = 0
     private var resumed = false
     private var gamePkg: String? = null
     private var step = 0                       // last resort step
@@ -134,6 +135,7 @@ object AdGuard {
         step = 0
         awayWindow = false
         awayApp = false
+        awayTries = 0
         pendingHow = null
         tappedAt.clear()
         settleUntil = now + 1500
@@ -320,8 +322,15 @@ object AdGuard {
         // another app took over from the game (a store page, a browser): go back to the game
         val game = gamePkg ?: AppLock.lockedPkg
         if (awayWindow && awayApp && game != null && ready(now) && canTap(now)) {
-            svc.launch(game)
-            didTap(now, "the game again (another app took over)", -1f, -1f)
+            awayTries++
+            if (awayTries % 2 == 1) {
+                // a store sheet or page opened by the ad: Back closes it and leaves the ad (or the game) under it
+                svc.pressBack()
+                didTap(now, "Back (another app took over)", -1f, -1f)
+            } else {
+                svc.launch(game)
+                didTap(now, "the game again (another app took over)", -1f, -1f)
+            }
             return
         }
         if (overdue(now)) lastResortStep(svc, texts, now)
@@ -396,7 +405,7 @@ object AdGuard {
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
         val zs = if (Settings.zoneBlind && AdZones.on()) AdZones.list.size else 0
-        val cs = if (AdZones.only()) 0 else 2
+        val cs = if (AdZones.only()) 0 else 4
         val k = step - 1
         val cornerStart = 3 + zs
         val backAt = cornerStart + cs
@@ -432,14 +441,12 @@ object AdGuard {
                 didTap(now, "the middle of zone ${k - 2} (last resort)", r.centerX(), r.centerY())
             }
             k < backAt -> {
-                // the X of most ads is in the top-right corner, and Unity's skip is usually top-left
-                if (k == cornerStart) {
-                    svc.tap(w * 0.93f, h * 0.07f)
-                    didTap(now, "the top-right corner (last resort)", w * 0.93f, h * 0.07f)
-                } else {
-                    svc.tap(w * 0.07f, h * 0.07f)
-                    didTap(now, "the top-left corner (last resort)", w * 0.07f, h * 0.07f)
-                }
+                // the X of most ads sits right in the top-right corner, and some skip buttons in the top-left
+                val spots = arrayOf(floatArrayOf(0.965f, 0.03f), floatArrayOf(0.035f, 0.03f),
+                    floatArrayOf(0.93f, 0.07f), floatArrayOf(0.07f, 0.07f))
+                val sp = spots[k - cornerStart]
+                svc.tap(w * sp[0], h * sp[1])
+                didTap(now, "a top corner (last resort)", w * sp[0], h * sp[1])
             }
             k == backAt -> {
                 svc.pressBack()

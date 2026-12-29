@@ -57,6 +57,8 @@ object Settings {
     var zoneBlind = true       // as a last try, tap the middle of each zone
     var playSymbolOn = true    // the Play Store skip symbol (arrows or pause and a line next to Google Play)
     var lockStrict = true      // the app lock also brings the game back from the home screen
+    var claimOn = true         // tap Claim on reward screens (never Watch for X2)
+    var folded = false         // the overlay bar is shrunk to one small button
 
     // smart play
     var readScoreOn = true     // read the score on the game over screen
@@ -210,6 +212,8 @@ object Settings {
         zoneBlind = sp.getBoolean("zoneBlind", zoneBlind)
         playSymbolOn = sp.getBoolean("playSymbolOn", playSymbolOn)
         lockStrict = sp.getBoolean("lockStrict", lockStrict)
+        folded = sp.getBoolean("folded", folded)
+        claimOn = sp.getBoolean("claimOn", claimOn)
         // older saves keep the short word list, so give them the new one once
         if (sp.getInt("ver", 1) < VERSION) closeWords = DEFAULT_CLOSE
         return true
@@ -269,6 +273,8 @@ object Settings {
             .putBoolean("zoneBlind", zoneBlind)
             .putBoolean("playSymbolOn", playSymbolOn)
             .putBoolean("lockStrict", lockStrict)
+            .putBoolean("folded", folded)
+            .putBoolean("claimOn", claimOn)
             .putInt("ver", VERSION)
             .apply()
     }

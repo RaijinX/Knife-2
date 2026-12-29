@@ -73,6 +73,8 @@ class PaintService : Service() {
     private lateinit var picMarker: TapMarker
     private lateinit var picLp: WindowManager.LayoutParams
     private lateinit var statusLabel: TextView
+    private lateinit var foldBtn: Button
+    private lateinit var rowView: LinearLayout
     private lateinit var moveBtn: Button
     private lateinit var goBtn: Button
     private lateinit var menuBtn: Button
@@ -122,6 +124,13 @@ class PaintService : Service() {
     private var lastXScan = 0L
     private var readInfo = ""
     private val tried = HashMap<Int, Int>()
+    private var needMask = 0            // the sections this color still has to be checked in
+    private val forced = HashMap<Int, Int>()   // colors the final sweep found missing, and where
+    private val missed = HashMap<Int, Int>()
+    private var sweepStop = -1
+    private var sweepReady = false
+    private var sweepDone = false
+    private var curBmp: Bitmap? = null
 
     private fun dp(v: Int) = UiKit.dp(this, v)
 
@@ -227,7 +236,8 @@ class PaintService : Service() {
         AdGuard.onX(x, y, SystemClock.uptimeMillis())
     }
 
-    private fun key(t: Tok) = (t.x / 24f).toInt() * 10000 + (t.y / 24f).toInt()
+    private fun key(t: Tok) = key(t.x, t.y)
+    private fun key(x: Float, y: Float) = (x / 24f).toInt() * 10000 + (y / 24f).toInt()
 
     private fun newPicture() {
         phase = 0
@@ -244,6 +254,12 @@ class PaintService : Service() {
         palSig = ""
         sinceTaps = 0
         tried.clear()
+        needMask = 0
+        forced.clear()
+        missed.clear()
+        sweepStop = -1
+        sweepReady = false
+        sweepDone = false
     }
 
     private fun canvasRect(): RectF {
@@ -274,7 +290,7 @@ class PaintService : Service() {
         val cy = zoomCy
         for (k in 0 until times) {
             handler.postDelayed({
-                TapService.instance?.pinch(cx, cy, r.width() * 0.25f, r.width() * 0.7f, 350)
+                TapService.instance?.pinch(cx, cy, r.width() * 0.3f, r.width() * 0.62f, 350)
             }, k * 850L)
         }
     }
@@ -285,7 +301,7 @@ class PaintService : Service() {
         val cy = zoomCy
         for (k in 0 until times) {
             handler.postDelayed({
-                TapService.instance?.pinch(cx, cy, r.width() * 0.7f, r.width() * 0.25f, 350)
+                TapService.instance?.pinch(cx, cy, r.width() * 0.62f, r.width() * 0.3f, 350)
             }, k * 850L)
         }
     }
@@ -303,7 +319,8 @@ class PaintService : Service() {
         val h = resources.displayMetrics.heightPixels.toFloat()
         val palTop = h * PaintSettings.palettePct / 100f
         val canTop = h * PaintSettings.canvasPct / 100f
-        val pal = ArrayList<Tok>()
+        curBmp = bmp
+        var pal = ArrayList<Tok>()
         val can = ArrayList<Tok>()
         val lines = AdGuard.readLines(res, cs)
         for (block in res.textBlocks) for (line in block.lines) for (el in line.elements) {
@@ -313,6 +330,8 @@ class PaintService : Service() {
             val tok = Tok(t.toInt(), b.centerX() / cs, b.centerY() / cs)
             if (tok.y >= palTop) pal.add(tok) else if (tok.y >= canTop) can.add(tok)
         }
+        // The color circles are one row. Numbers from a banner ad under them are not in that row, so they are dropped.
+        pal = paletteRow(pal, h)
         // everything about ads and pop-ups is the Ad guard's job. While it works, or while you paused, the bot waits.
         val dmw = resources.displayMetrics
         AdGuard.onScreen(svc, lines, dmw.widthPixels.toFloat(), dmw.heightPixels.toFloat(), now)
@@ -332,6 +351,19 @@ class PaintService : Service() {
         }
         decide(svc, pal, can, now)
         return false
+    }
+
+    // Keeps only the row with the most numbers: that is the row of color circles.
+    private fun paletteRow(all: ArrayList<Tok>, h: Float): ArrayList<Tok> {
+        if (all.size < 2) return all
+        val tol = h * 0.025f
+        var best = ArrayList<Tok>()
+        for (t in all) {
+            val row = ArrayList<Tok>()
+            for (u in all) if (Math.abs(u.y - t.y) < tol) row.add(u)
+            if (row.size > best.size) best = row
+        }
+        return best
     }
 
     // Reads the picture again, enlarged, because small numbers are often missed at normal size.
@@ -514,8 +546,12 @@ class PaintService : Service() {
             palSteps = 0
             palSig = ""
             curColor = -1
+            sweepStop = -1
+            sweepReady = false
+            sweepDone = false
+            missed.clear()
             nextAt = now + 300
-            setStatus("Every color is done. Checking the whole picture.")
+            setStatus("Every color is done. Sweeping the whole picture.")
             return
         }
         palSig = sig
@@ -525,8 +561,8 @@ class PaintService : Service() {
         setStatus("Looking for the next color")
     }
 
-    // Step 2: with the color picked, find every number like it on the picture and tap them. First the whole
-    // picture, then each of the 8 sections zoomed in. A view counts as clear after a few reads with none left.
+    // Step 2: with the color picked, the game lights up the regions that take it (a gray checkerboard). Tap those,
+    // and any printed number like it. First the whole picture, then the sections it noticed something in, zoomed in.
     private fun scanColor(svc: TapService, pal: List<Tok>, can: List<Tok>, now: Long) {
         val mine = pal.firstOrNull { it.num == curColor }
         if (mine != null) {
@@ -540,12 +576,14 @@ class PaintService : Service() {
             finishColor(now, "its circle is gone, so it is used up")
             return
         }
-        val rect = if (stop >= 0) secRect(stop) else canvasRect()
         if (!stopReady) {
             stopReady = true
             checks = 0
             tried.clear()
-            if (stop >= 0) {
+            if (stop < 0) {
+                needMask = if (PaintSettings.fullTour) 0xFF else (forced[curColor] ?: 0)
+            } else {
+                val rect = secRect(stop)
                 zoomCx = rect.centerX()
                 zoomCy = rect.centerY()
                 zoomLevel = PaintSettings.zoomSteps
@@ -555,24 +593,39 @@ class PaintService : Service() {
                 return
             }
         }
-        val hits = can.filter { it.num == curColor && (tried[key(it)] ?: 0) < 3 }
-        if (hits.isNotEmpty()) {
+        val zoomed = stop >= 0
+        val bmp = curBmp
+        val all = if (bmp != null) Highlight.find(bmp, cs, canvasRect(), 1, !zoomed) else emptyList()
+        val blobs = all.filter { it.blocks >= (if (zoomed) 1 else 2) }
+        val tokenHits = can.filter { it.num == curColor }
+        if (!zoomed) {
+            for (b in all) needMask = needMask or (1 shl sectionOf(b.x, b.y))
+            for (t in tokenHits) needMask = needMask or (1 shl sectionOf(t.x, t.y))
+        }
+        val pts = ArrayList<FloatArray>()
+        for (b in blobs) if ((tried[key(b.x, b.y)] ?: 0) < 3) pts.add(floatArrayOf(b.x, b.y))
+        for (t in tokenHits) if ((tried[key(t)] ?: 0) < 3 && all.none { it.has(t.x, t.y) }) pts.add(floatArrayOf(t.x, t.y))
+        if (PaintSettings.showReads && ::reads.isInitialized) {
+            for (p in pts) reads.dots.add(floatArrayOf(p[0], p[1], 2f))
+            reads.invalidate()
+        }
+        if (pts.isNotEmpty()) {
             checks = 0
             svc.tap(curX, curY)                // pick the color again, in case the game changed it
-            val targets = hits.sortedWith(compareBy({ (it.y / 60f).toInt() }, { it.x })).take(PaintSettings.maxTaps)
+            val targets = pts.sortedWith(compareBy({ (it[1] / 60f).toInt() }, { it[0] })).take(PaintSettings.maxTaps)
             var delay = 260L
             for (t in targets) {
-                val x = t.x
-                val y = t.y
+                val x = t[0]
+                val y = t[1]
                 handler.postDelayed({ TapService.instance?.tap(x, y) }, delay)
                 delay += PaintSettings.tapGapMs
-                tried[key(t)] = (tried[key(t)] ?: 0) + 1
+                tried[key(x, y)] = (tried[key(x, y)] ?: 0) + 1
             }
             runTaps += targets.size
             sinceTaps += targets.size
             PaintSettings.totalTaps += targets.size
             nextAt = now + delay + PaintSettings.scanMs
-            setStatus("Painting color $curColor: ${targets.size} regions" + (if (stop >= 0) " (section ${stop + 1})" else ""))
+            setStatus("Painting color $curColor: ${targets.size} regions" + (if (zoomed) " (section ${stop + 1})" else ""))
             return
         }
         checks++
@@ -584,11 +637,13 @@ class PaintService : Service() {
         nextStop(now)
     }
 
-    // This view has no more numbers for the color: zoom out and go to the next section, or finish the color.
+    // This view has nothing left for the color: zoom out and go to the next section that needs a look, or finish the color.
     private fun nextStop(now: Long) {
         val canZoom = PaintSettings.zoomSections && PaintSettings.zoomSteps > 0
-        if (!canZoom || stop >= 7) {
-            finishColor(now, "all sections are clear")
+        var nxt = stop + 1
+        while (nxt <= 7 && ((needMask shr nxt) and 1) == 0) nxt++
+        if (!canZoom || nxt > 7) {
+            finishColor(now, "nothing more to paint")
             return
         }
         var wait = 250L
@@ -597,7 +652,7 @@ class PaintService : Service() {
             wait = 850L * (zoomLevel + 1) + 400
             zoomLevel = 0
         }
-        stop++
+        stop = nxt
         stopReady = false
         checks = 0
         nextAt = now + wait
@@ -612,6 +667,7 @@ class PaintService : Service() {
             zoomLevel = 0
         }
         doneColors.add(curColor)
+        forced.remove(curColor)
         setStatus("Color $curColor done: $why")
         phase = 1
         stop = -1
@@ -624,37 +680,70 @@ class PaintService : Service() {
         nextAt = now + wait
     }
 
-    // Step 3: every color is done. Any number still on the whole picture was missed, so paint that color again.
+    // Step 3: every color is done. Sweep the whole picture, zoomed in section by section. A number still printed
+    // somewhere is a region that was missed, so that color is painted again, only in those sections.
     private fun finalCheck(svc: TapService, pal: List<Tok>, can: List<Tok>, now: Long) {
+        if (sweepDone) {
+            nextAt = now + 1500
+            setStatus("All colors painted. Waiting for the picture to finish.")
+            return
+        }
+        val canZoom = PaintSettings.zoomSections && PaintSettings.zoomSteps > 0
+        if (sweepStop >= 0 && !sweepReady) {
+            val rect = secRect(sweepStop)
+            zoomCx = rect.centerX()
+            zoomCy = rect.centerY()
+            zoomLevel = PaintSettings.zoomSteps
+            zoomIn(zoomLevel)
+            sweepReady = true
+            nextAt = now + 850L * zoomLevel + 450
+            setStatus("Final sweep: section ${sweepStop + 1} of 8")
+            return
+        }
+        // read what is printed here
+        val here = if (sweepStop < 0) 0xFF else (1 shl sweepStop)
+        for (t in can) {
+            val bit = if (sweepStop < 0) (1 shl sectionOf(t.x, t.y)) else here
+            missed[t.num] = (missed[t.num] ?: 0) or bit
+        }
+        // on to the next section
+        var wait = 250L
         if (zoomLevel > 0) {
             zoomOut(zoomLevel + 1)
+            wait = 850L * (zoomLevel + 1) + 400
             zoomLevel = 0
-            nextAt = now + 1200
+        }
+        if (canZoom && sweepStop < 7) {
+            sweepStop++
+            sweepReady = false
+            nextAt = now + wait
             return
         }
-        val left = can.filter { (tried[key(it)] ?: 0) < 3 }
-        if (left.isEmpty()) {
-            checks++
-            nextAt = now + (if (checks >= PaintSettings.checkMax) 1500L else 700L)
-            setStatus(if (checks >= PaintSettings.checkMax) "All colors painted. Waiting for the picture to finish." else "Final check")
+        // the sweep is over
+        sweepStop = -1
+        sweepReady = false
+        if (missed.isNotEmpty() && finalLoops < 2) {
+            finalLoops++
+            for ((n, mask) in missed) {
+                doneColors.remove(n)
+                forced[n] = mask
+            }
+            val list = missed.keys.sorted().joinToString(", ")
+            missed.clear()
+            phase = 0
+            startReset = true
+            palSteps = 0
+            palSig = ""
+            checks = 0
+            tried.clear()
+            nextAt = now + wait
+            setStatus("Numbers $list were missed, painting those colors again")
             return
         }
-        if (finalLoops >= 3) {
-            nextAt = now + 2000
-            setStatus("Some numbers could not be painted. Waiting.")
-            return
-        }
-        finalLoops++
-        val n = left.groupBy { it.num }.maxByOrNull { it.value.size }?.key ?: return
-        doneColors.remove(n)
-        phase = 0
-        startReset = true
-        palSteps = 0
-        palSig = ""
-        checks = 0
-        tried.clear()
-        nextAt = now + 200
-        setStatus("Number $n is still on the picture, painting that color again")
+        missed.clear()
+        sweepDone = true
+        nextAt = now + wait
+        setStatus("All colors painted. Waiting for the picture to finish.")
     }
 
     // ---- the overlay ----------------------------------------------------------------------------
@@ -676,7 +765,7 @@ class PaintService : Service() {
 
     private fun sizeViews() {
         val b = dp(Settings.btnDp)
-        for (v in listOf(moveBtn, goBtn, pauseBtn, menuBtn, lockBtn, adsBtn)) {
+        for (v in listOf(foldBtn, moveBtn, goBtn, pauseBtn, menuBtn, lockBtn, adsBtn)) {
             val lp = LinearLayout.LayoutParams(b, b)
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             v.layoutParams = lp
@@ -734,6 +823,7 @@ class PaintService : Service() {
         sw("Zoom in and out to find numbers", s.zoomSections) { s.zoomSections = it }
         sl("Zoom steps", 1, 2, s.zoomSteps, "") { s.zoomSteps = it }
         sl("Clear checks before moving on", 1, 4, s.checkMax, "") { s.checkMax = it }
+        sw("Zoom into every section for every color (slow)", s.fullTour) { s.fullTour = it }
         sw("Read small numbers sharper (slower)", s.sharpRead) { s.sharpRead = it }
         sw("Show a dot on every number it reads", s.showReads) {
             s.showReads = it
@@ -785,12 +875,33 @@ class PaintService : Service() {
             if (::scroll.isInitialized && scroll.visibility == View.VISIBLE && panelMode == 3) {
                 adsLabel?.text = AdGuardUi.status()
             }
+            refreshFoldColor()
             if (::pauseBtn.isInitialized) {
                 pauseBtn.text = if (AdGuard.manualPause) "RESUME" else "PAUSE"
                 pauseBtn.background = UiKit.rounded(if (AdGuard.manualPause) PaintUi.RED else PaintUi.GOLD, 10, this@PaintService)
             }
             handler.postDelayed(this, 300)
         }
+    }
+
+    // Folded: only one small button is left on the screen. Tap it to open the bar again.
+    private fun applyFold() {
+        val f = Settings.folded
+        OverlayFold.apply(rowView, foldBtn, f)
+        foldBtn.text = if (f) "+" else "\u2013"
+        if (f) {
+            panelMode = 0
+            scroll.visibility = View.GONE
+            guide.visibility = View.GONE
+            picMarker.visibility = View.GONE
+        }
+        refreshFoldColor()
+    }
+
+    private fun refreshFoldColor() {
+        if (!::foldBtn.isInitialized) return
+        val c = if (AdGuard.manualPause) PaintUi.RED else if (running) PaintUi.PINK else PaintUi.GREY
+        foldBtn.background = UiKit.rounded(c, 10, this)
     }
 
     private fun buildOverlay() {
@@ -845,6 +956,7 @@ class PaintService : Service() {
 
         statusLabel = UiKit.txt(this, "Ready", 13f, PaintUi.TEAL)
 
+        foldBtn = smallButton("\u2013", PaintUi.GREY)
         moveBtn = smallButton("MOVE", PaintUi.TEAL)
         goBtn = smallButton("GO", PaintUi.PINK)
         menuBtn = smallButton("MENU", PaintUi.VIOLET)
@@ -853,6 +965,8 @@ class PaintService : Service() {
         adsBtn = smallButton("ADS", PaintUi.TEAL)
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
+        rowView = row
+        row.addView(foldBtn)
         row.addView(moveBtn)
         row.addView(goBtn)
         row.addView(pauseBtn)
@@ -870,7 +984,7 @@ class PaintService : Service() {
 
         root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.background = UiKit.rounded(0xDD1A1033.toInt(), 14, this)
+        root.background = UiKit.outlined(0xE61A1033.toInt(), 18, this)
         root.setPadding(dp(4), dp(4), dp(4), dp(4))
         root.addView(row)
         root.addView(scroll)
@@ -983,7 +1097,17 @@ class PaintService : Service() {
             }
         })
 
+        OverlayFold.wire(this, foldBtn, root, rootLp, wm, {
+            Settings.folded = !Settings.folded
+            Settings.save(this)
+            applyFold()
+        }, {
+            Settings.overlayX = rootLp.x
+            Settings.overlayY = rootLp.y
+            Settings.save(this)
+        })
         wm.addView(root, rootLp)
+        applyFold()
         handler.post(ticker)
     }
 

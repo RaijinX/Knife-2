@@ -14,7 +14,7 @@ object XFinder {
     private const val MIN_STRONG = 60
     private const val MIN_FAINT = 26
     // X sizes as a fraction of the capture width: small buttons up to big ones
-    private val sizeFracs = floatArrayOf(0.026f, 0.037f, 0.052f, 0.07f, 0.093f, 0.13f, 0.17f, 0.21f)
+    private val sizeFracs = floatArrayOf(0.014f, 0.019f, 0.026f, 0.037f, 0.052f, 0.07f, 0.093f, 0.13f, 0.17f, 0.21f)
     private val fracs = floatArrayOf(0.2f, 0.35f, 0.65f, 0.8f)
 
     private class Region(val x0: Int, val y0: Int, val w: Int, val h: Int, val g: IntArray, val sizes: IntArray)
@@ -53,7 +53,7 @@ object XFinder {
         if (boxes.isEmpty() && zoneBoxes.isEmpty()) return
 
         val regions = ArrayList<Region>()
-        val cornerSizes = IntArray(sizeFracs.size) { (sizeFracs[it] * iw).toInt().coerceAtLeast(10) }
+        val cornerSizes = IntArray(sizeFracs.size) { (sizeFracs[it] * iw).toInt().coerceAtLeast(8) }
         fun grab(b: IntArray, sizes: IntArray) {
             val w = b[2]
             val h = b[3]
@@ -97,6 +97,9 @@ object XFinder {
         var bx = 0f
         var by = 0f
         for (sz in r.sizes) {
+            // very small X buttons are only trusted when they are bright and sharp
+            if (sz < 16 && minC < 100) continue
+            val minCe = if (sz < 16) 100 else minC
             val full = sz + 2 * m
             if (full >= w || full >= h) continue
             val step = maxOf(2, sz / 10)
@@ -105,7 +108,7 @@ object XFinder {
             while (y + full < h) {
                 var x = 0
                 while (x + full < w) {
-                    val s = score(g, w, x + m, y + m, sz, m, outTol, gapTol, minC, tol)
+                    val s = score(g, w, x + m, y + m, sz, m, outTol, gapTol, minCe, tol)
                     if (s > bestScore) {
                         bestScore = s
                         bx = r.x0 + x + m + sz / 2f
@@ -116,7 +119,7 @@ object XFinder {
                 y += step
             }
         }
-        return if (bestScore >= minOf(minC, MIN_STRONG)) Triple(bestScore, bx, by) else null
+        return if (bestScore >= minOf(minC, 90)) Triple(bestScore, bx, by) else null
     }
 
     private fun px(g: IntArray, w: Int, x: Int, y: Int) = g[y * w + x]

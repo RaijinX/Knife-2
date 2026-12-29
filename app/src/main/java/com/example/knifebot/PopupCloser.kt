@@ -49,6 +49,8 @@ object PopupCloser {
     )
     // Words that mean buying or installing, in other languages too. A button with one of these is never pressed.
     private val worldBlock = setOf(
+        "open", "get it now", "get it", "book now", "shop now", "learn more", "sign up", "watch", "order now", "apply now",
+        "visit", "try now", "play now", "see more", "buy now", "download now", "read more", "contact us", "call now",
         "instalar", "abrir", "comprar", "descargar", "actualizar", "gratis", "suscribirse",
         "installer", "ouvrir", "acheter", "t\u00E9l\u00E9charger", "installieren", "\u00F6ffnen", "kaufen",
         "herunterladen", "abonnieren", "baixar", "assinar", "instalar agora", "scarica", "acquista", "installa",

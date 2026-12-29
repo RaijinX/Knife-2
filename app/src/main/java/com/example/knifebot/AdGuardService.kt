@@ -30,7 +30,7 @@ class AdGuardService : Service() {
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
-    private val scale = 0.5f
+    private val scale = 0.75f
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private var started = false
     private var busy = false

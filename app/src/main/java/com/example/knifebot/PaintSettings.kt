@@ -34,6 +34,7 @@ object PaintSettings {
     var checkMax = 2           // clear reads in a row before a section is left
     var palScrollPct = 50      // how far one scroll moves the color list, percent of the screen width
     var palMax = 10            // scrolls to try before giving up on a color
+    var fullTour = false       // zoom into every section for every color (slow), not only where something was seen
     var sharpRead = true       // read the picture a second time, enlarged, so small numbers are found
     var showReads = false      // show a dot on every number the bot reads
 
@@ -70,6 +71,7 @@ object PaintSettings {
         palScrollPct = sp.getInt("palScrollPct", palScrollPct)
         palMax = sp.getInt("palMax", palMax)
         sharpRead = sp.getBoolean("sharpRead", sharpRead)
+        fullTour = sp.getBoolean("fullTour", fullTour)
         showReads = sp.getBoolean("showReads", showReads)
     }
 
@@ -92,6 +94,7 @@ object PaintSettings {
             .putInt("palScrollPct", palScrollPct)
             .putInt("palMax", palMax)
             .putBoolean("sharpRead", sharpRead)
+            .putBoolean("fullTour", fullTour)
             .putBoolean("showReads", showReads)
             .putInt("pictures", pictures)
             .putInt("totalTaps", totalTaps)
@@ -104,7 +107,7 @@ object PaintSettings {
         autoPick = false
         nextWords = "next, continue, new picture, new game, done, great, awesome"
         zoomSections = true; zoomSteps = 1; checkMax = 2; palScrollPct = 50; palMax = 10
-        sharpRead = true; showReads = false
+        sharpRead = true; showReads = false; fullTour = false
         pictures = 0; totalTaps = 0
         screenDefaults(ctx)
     }
