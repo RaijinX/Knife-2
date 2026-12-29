@@ -32,12 +32,25 @@ class TapService : AccessibilityService() {
         }
     }
 
+    // The app lock checks the front app twice a second, on top of the window events, so nothing slips through.
+    private val lockTick = object : Runnable {
+        override fun run() {
+            try {
+                enforceLock()
+            } catch (ex: Exception) {
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
     override fun onServiceConnected() {
         instance = this
         AdGuard.init(applicationContext)
         Settings.load(applicationContext)
         handler.removeCallbacks(guardTick)
         handler.postDelayed(guardTick, 1000)
+        handler.removeCallbacks(lockTick)
+        handler.postDelayed(lockTick, 500)
     }
 
     override fun onUnbind(i: Intent?): Boolean {
@@ -55,10 +68,7 @@ class TapService : AccessibilityService() {
         if (isSystemWindow(pkg)) return
         currentPkg = pkg
         AdGuard.onWindow(pkg, e.className?.toString() ?: "", SystemClock.uptimeMillis())
-        val locked = AppLock.lockedPkg ?: return
-        if (OverlayService.instance == null && PaintService.instance == null) return   // the lock only works while a bot is running
-        if (pkg == locked || isLauncher(pkg)) return  // Home always works, so you can never get stuck
-        returnToLockedApp(locked)
+        enforceLock()
     }
 
     // This app, the notification shade, permission dialogs and the keyboard never count as a switch.
@@ -89,19 +99,31 @@ class TapService : AccessibilityService() {
         return p
     }
 
-    private fun returnToLockedApp(locked: String) {
+    private fun frontPackage(): String? {
+        val live = rootInActiveWindow?.packageName?.toString()
+        return live ?: currentPkg
+    }
+
+    // The app lock: while a bot runs and an app is locked, any other app is sent straight back to the locked one.
+    // With the strict lock on, the home screen counts too. Only this app and system screens are left alone.
+    private fun enforceLock() {
+        val locked = AppLock.lockedPkg ?: return
+        if (OverlayService.instance == null && PaintService.instance == null) return   // the lock only works while a bot is running
+        val front = frontPackage() ?: return
+        if (front == locked || isSystemWindow(front)) return
+        if (isLauncher(front) && !Settings.lockStrict) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastReturn < 1200) return
+        if (now - lastReturn < 500) return
         lastReturn = now
-        handler.postDelayed({
-            if (AppLock.lockedPkg != locked) return@postDelayed
-            val launch = packageManager.getLaunchIntentForPackage(locked) ?: return@postDelayed
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            try {
-                startActivity(launch)
-            } catch (ex: Exception) {
-            }
-        }, 250)
+        launch(locked)
+        // try again if it did not come to the front
+        for (d in longArrayOf(450, 1200, 2500)) {
+            handler.postDelayed({
+                if (AppLock.lockedPkg != locked) return@postDelayed
+                val f = frontPackage()
+                if (f != null && f != locked && !isSystemWindow(f)) launch(locked)
+            }, d)
+        }
     }
 
     private fun sw() = resources.displayMetrics.widthPixels.toFloat()
@@ -279,18 +301,22 @@ class TapService : AccessibilityService() {
 
     // Looks for the best exit button in the screen's accessibility tree and presses it.
     // corner = true also allows unlabeled small buttons in the top corners (the usual place for an ad's X).
-    fun closePopupByNodes(corner: Boolean = false): Boolean {
-        val found = findCloseNode(corner) ?: return false
-        press(found)
-        return true
+    // Returns what it pressed, or null.
+    fun closePopupByNodes(corner: Boolean = false): String? {
+        val found = findCloseNode(corner) ?: return null
+        press(found.first)
+        return found.second
     }
 
     // Best match first: a label such as Skip, Close or X, then a view id such as btn_close or skip_button,
     // then an unlabeled clickable icon in a top corner. Disabled buttons (a Skip that is still counting down) are ignored.
-    private fun findCloseNode(corner: Boolean): AccessibilityNodeInfo? {
+    private fun findCloseNode(corner: Boolean): Pair<AccessibilityNodeInfo, String>? {
         val dm = resources.displayMetrics
         var best: AccessibilityNodeInfo? = null
-        var bestRank = 99
+        var bestLabel = ""
+        var bestRank = 99 * 2
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
 
         fun visit(n: AccessibilityNodeInfo, depth: Int) {
             if (depth > 40) return
@@ -305,15 +331,26 @@ class TapService : AccessibilityService() {
                 if (rank == 99 && corner && label.isEmpty() && n.isClickable) {
                     val r = Rect()
                     n.getBoundsInScreen(r)
-                    val lim = (dm.widthPixels * 0.15f).toInt()
+                    val lim = (dm.widthPixels * 0.2f).toInt()
                     val small = r.width() in 1..lim && r.height() in 1..lim
                     val top = r.centerY() < dm.heightPixels * 0.2f &&
                         (r.centerX() < dm.widthPixels * 0.25f || r.centerX() > dm.widthPixels * 0.75f)
                     if (small && top) rank = 2
                 }
-                if (rank < bestRank) {
-                    bestRank = rank
-                    best = n
+                if (rank < 99) {
+                    val b = Rect()
+                    n.getBoundsInScreen(b)
+                    val inZone = AdZones.contains(b.exactCenterX(), b.exactCenterY(), w, h)
+                    if (AdZones.only() && !inZone) rank = 99
+                    else {
+                        val score = rank * 2 + (if (inZone) 0 else 1)
+                        if (score < bestRank) {
+                            bestRank = score
+                            best = n
+                            bestLabel = if (label.isNotEmpty()) "'" + label.take(16) + "'"
+                            else (n.viewIdResourceName?.substringAfter('/') ?: "a corner icon")
+                        }
+                    }
                 }
             }
             for (i in 0 until n.childCount) {
@@ -322,6 +359,7 @@ class TapService : AccessibilityService() {
             }
         }
         for (r in roots()) visit(r, 0)
-        return best
+        val hit = best ?: return null
+        return Pair(hit, bestLabel)
     }
 }

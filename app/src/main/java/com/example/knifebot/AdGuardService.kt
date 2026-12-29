@@ -97,11 +97,7 @@ class AdGuardService : Service() {
                         busy = true
                         recognizer.process(InputImage.fromBitmap(bmp, 0))
                             .addOnSuccessListener { res ->
-                                val seen = ArrayList<Triple<String, Float, Float>>()
-                                for (block in res.textBlocks) for (line in block.lines) {
-                                    val b = line.boundingBox ?: continue
-                                    seen.add(Triple(line.text, b.centerX() / scale, b.centerY() / scale))
-                                }
+                                val seen = AdGuard.readLines(res, scale)
                                 val dm = resources.displayMetrics
                                 AdGuard.onScreen(TapService.instance, seen, dm.widthPixels.toFloat(),
                                     dm.heightPixels.toFloat(), SystemClock.uptimeMillis())

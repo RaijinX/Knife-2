@@ -79,6 +79,26 @@ object PopupCloser {
         return arrows >= 2 || (arrows == 1 && bars >= 1)
     }
 
+    // The Play Store, named on the ad: "Google Play" or "Play Store".
+    fun isPlayWord(raw: String): Boolean {
+        val t = raw.lowercase().replace(Regex("\\s+"), " ")
+        return t.contains("google play") || t.contains("play store") || t.contains("playstore")
+    }
+
+    // A pause button with a line, in any mix: ||  II  II|  \u275A\u275A  \u23F8  \u23F8|  Text recognition reads the bars as I, l, 1 or !.
+    fun isPauseLine(raw: String): Boolean {
+        val t = raw.replace(" ", "")
+        if (t.isEmpty() || t.length > 6) return false
+        val strong = "\u2016\u275A\u2759\u2758\u25AE\u23F8"
+        if (!t.all { it in BARS || it in strong || it in "Iil1!" }) return false
+        val strongCount = t.count { it in strong }
+        val bars = t.count { it in BARS || it in "Iil1!" }
+        return strongCount >= 1 || bars >= 2
+    }
+
+    // Either skip-style symbol that the Play Store ads use.
+    fun isPlaySymbol(raw: String) = isPauseLine(raw) || isDoubleArrow(raw)
+
     // True for the names ad screens usually have, so a new screen inside the game can be told from an ad.
     fun isAdClass(cls: String) = adClass.containsMatchIn(cls)
 

@@ -71,7 +71,7 @@ class PaintActivity : Activity() {
         val how = section("How it works",
             "1. Press Start paint bot, then open your game and a picture.\n" +
                 "2. Open MENU on the overlay. Move the teal line to the top of the picture and the pink line just above the color circles.\n" +
-                "3. Press GO. The bot works through 8 sections. In each it finds a number, finds that color in the color list, then taps every region with that number.\n" +
+                "3. Press GO. The bot picks a color circle at the bottom first, then finds that color's number on the picture and taps every one, zooming in and out through 8 sections. Then the next color, until every color is done.\n" +
                 "4. When the picture is done, pick a new one yourself, or turn on automatic picking below. The bot carries on by itself.")
         how.addView(UiKit.txt(this, "Small numbers need a clear screen read. If it misses them, raise Capture size.", 13f, PaintUi.MUTED))
 
@@ -82,6 +82,7 @@ class PaintActivity : Activity() {
         lockText.setPadding(0, 0, 0, dp(6))
         lock.addView(lockText)
         lock.addView(UiKit.pill(this, "Pick the app to lock to", PaintUi.VIOLET) { onLockTap() })
+        sw(lock, "Strict lock (also brings the game back from the home screen)", Settings.lockStrict) { Settings.lockStrict = it }
         root.addView(lock)
 
         val layout = section("Screen layout", "Shown as two colored lines when you open MENU on the overlay.")
@@ -94,13 +95,15 @@ class PaintActivity : Activity() {
         sl(speed, "Time between taps", 20, 300, s.tapGapMs, " ms") { s.tapGapMs = it }
         sl(speed, "Regions per read", 1, 40, s.maxTaps, "") { s.maxTaps = it }
 
-        val zoom = section("Sections and colors",
-            "The picture is split into 8 sections. The bot finds a number first, then looks for its color in the color list and scrolls the list if the color is not showing. It leaves a section only after checking it twice, zoomed in and at normal size.")
-        sw(zoom, "Zoom into each section", s.zoomSections) { s.zoomSections = it }
+        val zoom = section("Colors and zoom",
+            "The bot takes the color circles one by one, left to right. For each color it taps the circle first, then looks for that number on the whole picture and then in each of 8 zoomed-in sections, tapping every match. It scrolls the color list when the next circle is off screen. At the end it checks the whole picture again.")
+        sw(zoom, "Zoom in and out to find numbers", s.zoomSections) { s.zoomSections = it }
         sl(zoom, "Zoom steps", 1, 2, s.zoomSteps, "") { s.zoomSteps = it }
-        sl(zoom, "Clear checks before leaving a section", 1, 4, s.checkMax, "") { s.checkMax = it }
+        sl(zoom, "Clear checks before moving on", 1, 4, s.checkMax, "") { s.checkMax = it }
+        sw(zoom, "Read small numbers sharper (slower)", s.sharpRead) { s.sharpRead = it }
+        sw(zoom, "Show a dot on every number it reads", s.showReads) { s.showReads = it }
         sl(zoom, "Color list scroll distance", 20, 80, s.palScrollPct, " %") { s.palScrollPct = it }
-        sl(zoom, "Scrolls before giving up on a color", 1, 20, s.palMax, "") { s.palMax = it }
+        sl(zoom, "Color list scrolls before it stops", 1, 20, s.palMax, "") { s.palMax = it }
 
         val after = section("After a picture",
             "With the switch off, you pick the next picture yourself and the bot carries on when it sees colors again. With it on, the bot taps the spot you set with the pink circle (MENU on the overlay).")
@@ -114,6 +117,8 @@ class PaintActivity : Activity() {
         sw(pop, "Look for drawn X buttons in the corners", Settings.xIconOn) { Settings.xIconOn = it }
         sl(pop, "Wait before closing an ad", 0, 30, Settings.adWaitSec, " sec") { Settings.adWaitSec = it }
         sw(pop, "Wait for ad countdowns to end", Settings.adCountdown) { Settings.adCountdown = it }
+        sl(pop, "Time between every tap after that", 1, 10, Settings.adTapGapSec, " sec") { Settings.adTapGapSec = it }
+        pop.addView(UiKit.txt(this, "Tap zones and more are on the Ad guard screen.", 13f, PaintUi.MUTED))
         UiKit.edit(this, pop, "Words to tap", Settings.closeWords) { Settings.closeWords = it; Settings.save(this) }
         UiKit.edit(this, pop, "Never tap these words", Settings.blockedWords) { Settings.blockedWords = it; Settings.save(this) }
 

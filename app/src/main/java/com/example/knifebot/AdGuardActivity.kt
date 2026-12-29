@@ -78,7 +78,8 @@ class AdGuardActivity : Activity() {
         how.addView(UiKit.txt(this, "How it works", 18f, ORANGE, true))
         how.addView(UiKit.txt(this,
             "When an ad or pop-up shows up, the guard waits (5 seconds by default) and also waits for any countdown to end. " +
-                "Then it presses the exit button: a close or skip button the screen reader can see, an X, a double arrow, or text like Skip and Close. " +
+                "Then it presses the exit button: a close or skip button the screen reader can see, an X (also big, white or see-through), a double arrow, the Play Store skip symbol, or text like Skip and Close. " +
+                "After the first wait, every tap is spaced 3 seconds apart (you can change this). Boxes you draw as tap zones are searched first. " +
                 "If the ad is still there later, it reads the whole screen and tries every exit button it can find, then Back, then reopens the game. " +
                 "While it works, the knife bot and the Paint bot pause by themselves and carry on afterward.", 13f, MUTED))
         root.addView(how)

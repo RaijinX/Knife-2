@@ -266,12 +266,11 @@ class OverlayService : Service() {
                     Tuner.onLoss(now, this@OverlayService, read)
                 }
                 var tapped = false
-                val seen = ArrayList<Triple<String, Float, Float>>()
+                val seen = AdGuard.readLines(res, scale)
                 for (block in res.textBlocks) for (line in block.lines) {
                     val box = line.boundingBox ?: continue
                     val cx = box.centerX() / scale
                     val cy = box.centerY() / scale
-                    seen.add(Triple(line.text, cx, cy))
                     val again = watchScreen() && Settings.autoRestart && Tuner.isRestart(line.text)
                     if (!tapped && again && !AdGuard.paused(now)) {
                         TapService.instance?.tap(cx, cy)

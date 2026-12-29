@@ -51,6 +51,12 @@ object Settings {
     var adWaitSec = 5          // wait this long after an ad or pop-up shows up before closing it
     var adCountdown = true     // also wait until a countdown on the screen is over
     var guardAll = false       // the Ad guard works in every app, not only the game
+    var adTapGapSec = 3        // seconds between every tap the Ad guard makes, after the first wait
+    var zonesOn = true         // use the tap zones you drew
+    var zonesOnly = false      // look only inside the zones
+    var zoneBlind = true       // as a last try, tap the middle of each zone
+    var playSymbolOn = true    // the Play Store skip symbol (arrows or pause and a line next to Google Play)
+    var lockStrict = true      // the app lock also brings the game back from the home screen
 
     // smart play
     var readScoreOn = true     // read the score on the game over screen
@@ -130,6 +136,12 @@ object Settings {
         adWaitSec = 5
         adCountdown = true
         guardAll = false
+        adTapGapSec = 3
+        zonesOn = true
+        zonesOnly = false
+        zoneBlind = true
+        playSymbolOn = true
+        lockStrict = true
     }
 
     // The first time, the ring and tap spot are placed to suit this screen.
@@ -192,6 +204,12 @@ object Settings {
         adWaitSec = sp.getInt("adWaitSec", adWaitSec)
         adCountdown = sp.getBoolean("adCountdown", adCountdown)
         guardAll = sp.getBoolean("guardAll", guardAll)
+        adTapGapSec = sp.getInt("adTapGapSec", adTapGapSec)
+        zonesOn = sp.getBoolean("zonesOn", zonesOn)
+        zonesOnly = sp.getBoolean("zonesOnly", zonesOnly)
+        zoneBlind = sp.getBoolean("zoneBlind", zoneBlind)
+        playSymbolOn = sp.getBoolean("playSymbolOn", playSymbolOn)
+        lockStrict = sp.getBoolean("lockStrict", lockStrict)
         // older saves keep the short word list, so give them the new one once
         if (sp.getInt("ver", 1) < VERSION) closeWords = DEFAULT_CLOSE
         return true
@@ -245,6 +263,12 @@ object Settings {
             .putInt("adWaitSec", adWaitSec)
             .putBoolean("adCountdown", adCountdown)
             .putBoolean("guardAll", guardAll)
+            .putInt("adTapGapSec", adTapGapSec)
+            .putBoolean("zonesOn", zonesOn)
+            .putBoolean("zonesOnly", zonesOnly)
+            .putBoolean("zoneBlind", zoneBlind)
+            .putBoolean("playSymbolOn", playSymbolOn)
+            .putBoolean("lockStrict", lockStrict)
             .putInt("ver", VERSION)
             .apply()
     }
